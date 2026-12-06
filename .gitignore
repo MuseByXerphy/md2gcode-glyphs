@@ -2,3 +2,8 @@
 __pycache__/
 *.bak
 pruebas/salida/
+# Salidas que genera el flujo al usarse (no van al repo).
+plantilla.pdf
+plantilla.json
+glifos_nuevos.json
+vista_previa.png

@@ -64,7 +64,15 @@ FILA_ALTO = CELDA_ALTO + ETIQUETA_ALTO + 10.0
 MARCA_LADO = 12.0  # marcas de registro: cuadrados negros de 12x12 pt
 
 FUENTE = "DejaVuSans"
-RUTA_FUENTE = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+# Rutas donde buscar DejaVu Sans según el sistema (Debian/Ubuntu, Arch,
+# macOS). Si no está en ninguna, se usa Helvetica y las etiquetas salen
+# como código Unicode (U+03B1) en vez del glifo.
+RUTAS_FUENTE = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/System/Library/Fonts/Supplemental/DejaVuSans.ttf",
+    "/usr/local/share/fonts/DejaVuSans.ttf",
+]
 
 
 def _registrar_fuente():
@@ -73,11 +81,15 @@ def _registrar_fuente():
     Si no está disponible, usa Helvetica y las etiquetas salen como
     código Unicode (U+03B1) en vez del glifo.
     """
-    try:
-        pdfmetrics.registerFont(TTFont(FUENTE, RUTA_FUENTE))
-        return FUENTE
-    except Exception:
-        return "Helvetica"
+    for ruta in RUTAS_FUENTE:
+        if not os.path.exists(ruta):
+            continue
+        try:
+            pdfmetrics.registerFont(TTFont(FUENTE, ruta))
+            return FUENTE
+        except Exception:
+            continue
+    return "Helvetica"
 
 
 def _etiqueta(simbolo, fuente):
@@ -213,6 +225,14 @@ def guardar_json(celdas, ruta_json):
     return datos
 
 
+def _limitar_variantes(v):
+    """Limita las variantes a 1..6, avisando si hubo que recortar."""
+    if v < 1 or v > 6:
+        print("AVISO: variantes fuera de rango (1-6); se usa %d."
+              % max(1, min(6, v)))
+    return max(1, min(6, v))
+
+
 def _preguntar():
     print("¿Qué símbolos quieres añadir a tu letra?")
     print("Escríbelos separados por espacios. Ejemplos: α β π → ∑ √ $ # / _")
@@ -232,7 +252,7 @@ def _preguntar():
                         .strip() or "3")
     except ValueError:
         variantes = 3
-    variantes = max(1, min(6, variantes))
+    variantes = _limitar_variantes(variantes)
     salida = input("Nombre del PDF [plantilla.pdf]: ").strip() or "plantilla.pdf"
     return simbolos, variantes, salida
 
@@ -252,10 +272,23 @@ def main(argv=None):
         for s in args.simbolos.replace(",", " ").split():
             if s not in simbolos:
                 simbolos.append(s)
-        variantes = max(1, min(6, args.variantes))
+        variantes = _limitar_variantes(args.variantes)
         salida = args.salida
     else:
         simbolos, variantes, salida = _preguntar()
+
+    # Cada símbolo debe ser un solo carácter: el formato de la fuente
+    # usa la clave literal (α, →, $...) y el fusionador lo exige.
+    malos = [s for s in simbolos if len(s) != 1]
+    if malos:
+        print("ERROR: estos símbolos no son un solo carácter: %s"
+              % ", ".join(malos))
+        print("Escribe cada símbolo por separado (p. ej. \"α β\" y no \"αβ\").")
+        return 1
+
+    # Crea la carpeta de salida si no existe.
+    carpeta = os.path.dirname(os.path.abspath(salida))
+    os.makedirs(carpeta, exist_ok=True)
 
     if "$" in simbolos:
         print("AVISO: el símbolo $ es especial en md2gcode: $...$ marca "
