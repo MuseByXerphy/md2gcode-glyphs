@@ -1,40 +1,52 @@
-# Registro de letras para md2gcode
+# md2gcode-glyphs
 
-Añade símbolos nuevos a tu letra manuscrita de md2gcode (`mi_letra.json`):
-letras griegas, símbolos matemáticos, flechas, `$`, `_`, `/`, `#` y lo que
-quieras. El flujo es: preguntas qué símbolos y cuántas variantes, generas
-una plantilla en PDF, la llenas a mano, la escaneas, el vectorizador
-convierte tus trazos a glifos en el mismo formato del archivo original y
-el fusionador los añade sin tocar la cabecera ni los glifos que ya tienes.
+Añade símbolos a tu letra de md2gcode (`mi_letra.json`): griegas,
+matemáticas, flechas, `$`, `_`, `/`, `#`. Flujo:
 
-`md2gcode.py` no se modifica: el motor ya admite glifos nuevos sin cambiar
-su código.
+1. `generar_plantilla.py` → plantilla.pdf + plantilla.json
+2. Imprime, escribe a mano con pluma negra, escanea a 300 DPI
+3. `vectorizar_simbolos.py` → glifos_nuevos.json + vista_previa.png
+4. Revisa la vista previa. Corrige glifos_nuevos.json si hace falta.
+5. `fusionar_glifos.py` → mi_letra.json con los glifos nuevos (con .bak)
+6. Prueba con md2gcode un texto con los símbolos nuevos.
 
-## El flujo completo
+md2gcode es otro proyecto (no está aquí): de ahí sale `mi_letra.json` y
+ahí se comprueba el resultado. Generar y vectorizar no necesitan md2gcode.
+
+## Instalación
+
+Python 3.12 o mayor.
+
+Linux/macOS:
 
 ```
-1. generar_plantilla.py   → plantilla.pdf + plantilla.json
-2. imprimir, escribir a mano con pluma negra, escanear a 300 DPI
-3. vectorizar_simbolos.py → glifos_nuevos.json + vista_previa.png
-4. revisar la vista previa (y corregir glifos_nuevos.json si hace falta)
-5. fusionar_glifos.py     → mi_letra.json con los glifos nuevos (con .bak)
-6. probar con md2gcode.py un texto con los símbolos nuevos
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 ```
 
-## Las partes (cada una se puede usar por separado)
+Windows:
 
-### 1. `generar_plantilla.py` — la plantilla para escribir a mano
+```
+py -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements.txt
+```
 
-Pregunta qué símbolos quieres añadir y cuántas variantes manuscritas de
-cada uno, y genera una plantilla en PDF tamaño Carta con una celda por
-variante, rotulada con el símbolo y el número de variante. Cada celda trae
-guías: línea base continua, altura de mayúsculas discontinua, altura x
-punteada y descendente punteada, más 4 marcas de registro negras en las
-esquinas para que el vectorizador alinee el escaneo.
+Para las pruebas, además:
 
-Además genera `plantilla.json` con la geometría exacta de cada celda
-(posición en puntos PDF, base, cap y origen x), que es lo que usa el
-vectorizador para recortar y calibrar.
+```
+.venv/bin/pip install -r requirements-dev.txt
+```
+
+## 1. generar_plantilla.py
+
+Pregunta los símbolos y cuántas variantes por símbolo. Genera un PDF
+Carta con una celda por variante, rotulada con el símbolo y la variante.
+Cada celda trae guías (base, altura x, mayúsculas, descendente) y 4
+marcas de registro en las esquinas. 16 celdas por página; si son más,
+salta de página. También genera `plantilla.json` con la geometría de
+cada celda (posición en puntos, base, cap, página), que usa el
+vectorizador.
 
 ```
 python3 generar_plantilla.py
@@ -42,115 +54,199 @@ python3 generar_plantilla.py --simbolos "α β π → $ # / _" --variantes 3
 python3 generar_plantilla.py --simbolos "α β" --variantes 2 --salida mi_plantilla.pdf
 ```
 
-Datos del formato (verificados contra `mi_letra.json`): unidades EM, Y
-hacia arriba, base en y=250, mayúsculas en y=750, altura x en y=605. Cada
-celda cubre 1200 x 1200 unidades EM (de y=-150 a y=1050) a 0.1 puntos por
-unidad; el borde izquierdo de la celda es x=0 y la tinta puede salirse,
-igual que en el archivo original.
+Reglas:
 
-### 2. `vectorizar_simbolos.py` — del escaneo a glifos
+- Un símbolo = un solo carácter Unicode. Nada de `"->"` ni `"alpha"`.
+  Tampoco caracteres de control. El fusionador lo exige.
+- La coma sí vale: los símbolos se separan por espacios.
+- Variantes: 1-6. Fuera de rango se recorta y avisa.
+- La salida debe terminar en `.pdf`; si no, no genera nada.
+- Las etiquetas usan DejaVu Sans si está en el sistema (se busca en las
+  rutas habituales de Linux y macOS). Si no está, usa Helvetica y la
+  etiqueta sale como `U+03B1`. Con `--fuente ruta/a/fuente.ttf` usas otra.
+- Cada celda cubre 1200x1200 EM (y de -150 a 1050), base en 250,
+  mayúsculas en 750, altura x en 605. El borde izquierdo es x=0. La tinta
+  puede salirse ~10 pt a los lados; más allá se pierde.
 
-Lee el escaneo y `plantilla.json`, alinea la página con las 4 marcas de
-registro (corrige giro y escala), recorta cada celda, binariza con umbral
-fijo 160 (la tinta negra queda; las guías grises de la plantilla no),
-limpia el ruido, esqueletiza a 1 px, traza polilíneas siguiendo el
-esqueleto y convierte a unidades EM (base -> y=250, cap -> y=750, borde
-izquierdo -> x=0). Produce `glifos_nuevos.json` y una `vista_previa.png`
-con las polilíneas en rojo sobre el escaneo.
+## 2. vectorizar_simbolos.py
+
+Lee los escaneos y `plantilla.json`, alinea cada página con las marcas
+de registro, recorta cada celda, binariza (umbral 160: tinta negra sí,
+guías grises ~204 no), esqueletiza a 1 px, traza polilíneas y convierte
+a EM (base -> 250, cap -> 750, borde izquierdo -> x=0). Escribe
+`glifos_nuevos.json` y `vista_previa.png` (trazos en rojo sobre el
+escaneo).
+
+Una imagen por página, en orden:
 
 ```
 python3 vectorizar_simbolos.py escaneo.png plantilla.json
+python3 vectorizar_simbolos.py escaneo-p1.png escaneo-p2.png plantilla.json
 python3 vectorizar_simbolos.py escaneo.png plantilla.json --dpi 300 --anchos anchos.json
 ```
 
-Detalles que importan si vas a modificarlo:
+Detalles:
 
 - El escaneo no guarda el orden temporal ni los levantamientos de pluma:
-  cada componente conexa se traza como uno o varios trazos y en los
-  cruces el trazo se parte (el dibujo final es el mismo, solo cambia el
-  número de trazos).
-- El ancho (`width`) es avance, no extensión geométrica: la tinta se
-  corre para que empiece en x=0 (como en la letra original, donde la "a"
-  empieza en x=0) y el width es el ancho de la tinta + 60 unidades. Con
-  `--anchos archivo.json` (`{"α": 300}`) lo fijas a mano. Revisa el ancho
-  antes de fusionar: un punto `.` tiene width 0.0 en el archivo original
-  aunque su tinta ocupe unos píxeles, y una flecha puede necesitar
-  espacio tras la punta.
-- Las motitas del escaneo (polvo, salpicaduras) se quitan: un trazo
-  diminuto (menos de 25 unidades EM en su dimensión mayor) se borra
-  cuando la variante tiene otros trazos. Un punto real no se borra.
-- Una celda vacía se omite con un aviso; un símbolo sin variantes con
-  tinta no se emite.
-- Las guías de la plantilla se dibujan en gris claro (valor ~204) para que
-  el umbral 160 no las tome por tinta. Si cambias el color de las guías,
-  revisa ese umbral.
+  cada componente se traza como uno o varios trazos; en los cruces el
+  trazo se parte. El dibujo final es el mismo, cambia el número de trazos.
+- El ancho (`width`) es avance, no extensión: la tinta se corre para que
+  empiece en x=0 y el width es el ancho de la tinta + 60. Con
+  `--anchos {"α": 300}` lo fijas a mano. Un `.` tiene width 0.0 en el
+  archivo original aunque su tinta ocupe píxeles.
+- Las variantes de un símbolo comparten la misma normalización: se usa
+  el mínimo x de todas las variantes, así que solo la más a la izquierda
+  empieza en 0. Es a propósito, para que las variantes queden alineadas
+  entre sí.
+- Motitas (polvo del escaneo): un trazo menor de 25 EM se borra solo si
+  está a más de 100 EM del resto de la tinta. Un punto real pegado a su
+  trazo no se borra. Con `--sin-filtro-motitas` no se quita nada.
+- Celda vacía: se omite con aviso. Símbolo sin variantes con tinta: no
+  se emite.
+- Marcas: con 4 usa perspectiva; con 3, afín (avisa). Con menos, usa el
+  escaneo tal cual y avisa: revisa que esté derecho, a 300 DPI y sin
+  márgenes. Si el DPI no cuadra, lo estima del tamaño de la imagen
+  (una Carta mide 11 pulgadas de alto). `--dpi` acepta 72-1200.
+- La vista previa se dibuja en coordenadas del escaneo (antes de la
+  normalización de x), para que el rojo caiga sobre la tinta. En el JSON
+  la x está normalizada; la forma es la misma.
 
-### 3. `fusionar_glifos.py` — añadir los glifos a `mi_letra.json`
+## 3. fusionar_glifos.py
 
-Valida cada glifo nuevo antes de tocar nada (clave de un solo carácter
-Unicode, width numérico >= 0, al menos una variante, cada trazo con 2 o
-más puntos `[x, y]` finitos), hace un respaldo (`mi_letra.json.bak`),
-fusiona y escribe en UTF-8 con las claves literales (α, β, →, $...) y en
-el mismo formato compacto del archivo original. No toca la cabecera
-(`units_per_em`, `baseline`, `cap_height`, `tracking`, `space_w`) ni los
-glifos existentes, salvo que se pase `--sobrescribir`.
+Valida cada glifo nuevo antes de tocar nada, hace respaldo, fusiona y
+escribe en UTF-8 con las claves literales y el formato compacto del
+archivo original. No toca la cabecera ni los glifos que ya existen,
+salvo `--sobrescribir`.
 
 ```
 python3 fusionar_glifos.py glifos_nuevos.json mi_letra.json
 python3 fusionar_glifos.py glifos_nuevos.json mi_letra.json --sobrescribir
 ```
 
-Si la validación falla, no se escribe nada y el programa dice qué glifo
-está mal.
+- Valida: clave de un carácter imprimible, width numérico >= 0, al menos
+  una variante, cada trazo con 2 o más puntos `[x, y]` finitos. Si algo
+  falla, no escribe nada y dice qué glifo está mal.
+- Valida la fuente: debe ser un objeto con `glyphs` como objeto; la
+  cabecera, si está, debe ser numérica. Si falta una clave de cabecera,
+  no se inventa como null.
+- El archivo de glifos nuevos debe ser `md2gcode-glyphs-v1` (o un
+  diccionario directo `{símbolo: glifo}`).
+- Respaldo: `mi_letra.json.bak`; si ya existe, `.bak.1`, `.bak.2`...
+  La escritura es atómica (temporal + reemplazo). Para recuperar el
+  respaldo: copia `mi_letra.json.bak` sobre `mi_letra.json`.
+- `--sobrescribir` reemplaza glifos que ya existen: cambia todos los
+  textos que usan ese carácter. Usa el respaldo si te arrepientes.
 
-## Instalación
+## Formatos
 
-Python 3.10 o mayor. Se recomienda un entorno virtual (las versiones del
-sistema no siempre dejan instalar encima):
+`plantilla.json` (`md2gcode-plantilla-v1`): geometría, no datos
+personales. Se puede borrar tras vectorizar.
 
 ```
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+{"format": "md2gcode-plantilla-v1", "units_per_em": 1000,
+ "baseline": 250, "cap_height": 750,
+ "pagina": {"ancho_pt": 612, "alto_pt": 792, "margen_pt": 36},
+ "celda": {"ancho_pt": 120, "alto_pt": 120,
+           "escala_pt_por_unidad": 0.1, "y_min_em": -150},
+ "marcas_registro_pt": [[36, 36], [564, 36], [36, 744], [564, 744]],
+ "celdas": [{"simbolo": "α", "variante": 1, "pagina": 1,
+             "x_pt": 36, "y_pt": 594, "ancho_pt": 120, "alto_pt": 120,
+             "base_y_pt": 634, "cap_y_pt": 684, "x0_pt": 36}]}
 ```
 
-Dependencias (`requirements.txt`): reportlab (la plantilla PDF), Pillow,
-numpy, opencv-python-headless (binarización y geometría) y scikit-image
-(esqueletizado).
+`glifos_nuevos.json` (`md2gcode-glyphs-v1`): un glifo = width + variantes;
+una variante = lista de trazos; un trazo = lista de puntos `[x, y]` en EM,
+y hacia arriba. Se puede editar a mano antes de fusionar.
+
+```
+{"format": "md2gcode-glyphs-v1", "units_per_em": 1000,
+ "coordinate_system": "cartesian_y_up",
+ "glyphs": {"α": {"width": 350.0,
+    "variants": [[[[0.0, 250.0], [100.0, 400.0], [200.0, 250.0]]]]}}}
+```
+
+`mi_letra.json`: cabecera `units_per_em`, `baseline`, `cap_height`,
+`tracking`, `space_w` y `glyphs` con la misma estructura. Es el formato
+de md2gcode; este proyecto solo le añade glifos.
+
+## Constantes (dónde ajustar qué)
+
+- `generar_plantilla.py`: `COLUMNAS = 4` (16 celdas por página),
+  celda 120x120 pt, `MARGEN = 36`, `MARCA_LADO = 12`.
+- `vectorizar_simbolos.py`: `UMBRAL_TINTA = 160`,
+  `AREA_MIN_RUIDO = 10` px, `EPSILON_SIMPLIFICAR = 1.5` px,
+  `MARGEN_ANCHO = 60` EM, `MARCA_LADO_PT = 12`,
+  `MARGEN_RECORTE_PT = 10`.
+
+## Archivos que genera (y dónde van)
+
+- `plantilla.pdf` y `plantilla.json`: en la ruta que le des (`--salida`).
+- `glifos_nuevos.json` y `vista_previa.png`: en el directorio actual
+  (o `--salida` y `--vista-previa`). Con varias páginas, una vista
+  previa por página (`vista_previa-p1.png`, ...).
+- `mi_letra.json.bak` (`.bak.1`...): junto a `mi_letra.json`.
+
+## Privacidad
+
+Tu letra es dato personal. No subas a Git: `mi_letra.json`, escaneos,
+plantillas rellenadas, `glifos_nuevos.json`, `vista_previa.png`,
+`*.bak`. El `.gitignore` ya los excluye. La prueba usa solo el ejemplo
+sintético (ver abajo); si quieres probar con tu letra, pasa
+`--fuente ruta/a/mi_letra.json`. En este repositorio no hay letra real
+de nadie: `ejemplo/mi_letra_ejemplo.json` son 3 glifos de líneas rectas.
 
 ## El caso especial del `$`
 
-En `md2gcode.py` el `$...$` marca expresiones LaTeX (ver `_LATEX_RE`):
-un `$` literal en el texto se interpretará como inicio de una expresión
-matemática, aunque el glifo `$` exista en el JSON. El generador avisa
-cuando pides `$` entre los símbolos. Para usar un dólar literal hay que
-tratar ese caso en `md2gcode.py` (por ejemplo, escaparlo o excluirlo del
-reconocimiento de LaTeX); eso queda fuera de este proyecto, que solo
-amplía el archivo de la letra.
+En md2gcode, `$...$` marca expresiones LaTeX (`_LATEX_RE`): un `$`
+literal se interpreta como LaTeX aunque el glifo exista. El generador
+avisa cuando pides `$`. Para usar un dólar literal hay que tratarlo en
+md2gcode; fuera de este proyecto.
 
 ## Probar sin escribir a mano
 
-`pruebas/probar_flujo.py` genera una plantilla de prueba, dibuja trazos
-sintéticos en las celdas como si fuera un escaneo a 300 DPI, corre el
-vectorizador y el fusionador sobre una copia del `mi_letra.json` real, y
-comprueba que la cabecera y los glifos originales quedan intactos y
-que la validación rechaza glifos malos:
-
 ```
 .venv/bin/python pruebas/probar_flujo.py
+.venv/bin/python pruebas/probar_flujo.py --fuente ruta/a/mi_letra.json
 ```
 
-`ejemplo/mi_letra_ejemplo.json` es una fuente mínima sintética (3 glifos
-dibujados a propósito con líneas rectas, no letra de nadie) con el formato
-real, para probar el fusionador sin tocar tu archivo. En este repositorio
-no hay letra manuscrita real de nadie.
+11 comprobaciones con datos sintéticos: plantilla, escaneo a 300 DPI,
+vectorización, fusión sobre una copia de la fuente de ejemplo (por
+defecto; `--fuente` para otra), rechazo de glifos malos, plantilla de
+2 páginas, plantilla en blanco (0 glifos), filtro de motitas, precisión
+geométrica, escaneo girado, respaldo numerado y fuente inválida. Los
+archivos van a `pruebas/salida/` (ignorado por Git).
 
-## Estructura del repositorio
+## Problemas habituales
+
+- Solo 3 marcas: algo tapa la cuarta (título, mancha); alinea con 3
+  (afín) y avisa. Revisa la esquina superior izquierda.
+- 0 marcas: el escaneo tiene márgenes o el DPI no cuadra. Escanea solo
+  la hoja, a 300 DPI, sin márgenes.
+- Guías como tinta: no pasa con las plantillas actuales (guías en gris
+  204, umbral 160). Si cambias el gris de las guías, revisa el umbral.
+- Celda vacía: se omite con aviso. Escribe dentro de la celda; la tinta
+  solo se puede salir ~10 pt a los lados.
+- Ancho raro: revisa la vista previa; el width es tinta + 60, o fíjalo
+  con `--anchos`.
+- El fusionador rechaza un glifo: lee el mensaje, dice qué está mal
+  (clave, width, trazo).
+- Fuente sin DejaVu: las etiquetas salen como `U+03B1`. Instala DejaVu
+  Sans o pasa `--fuente`.
+
+## Estructura
 
 ```
-generar_plantilla.py      parte 1: plantilla PDF + plantilla.json
-vectorizar_simbolos.py    parte 2: escaneo -> glifos_nuevos.json + vista previa
-fusionar_glifos.py        parte 3: glifos nuevos -> mi_letra.json (con .bak)
-requirements.txt          dependencias de Python
-ejemplo/mi_letra_ejemplo.json   fuente mínima para probar el fusionador
-pruebas/probar_flujo.py   prueba del flujo completo con datos sintéticos
+generar_plantilla.py            parte 1: plantilla PDF + plantilla.json
+vectorizar_simbolos.py          parte 2: escaneo -> glifos_nuevos.json + vista previa
+fusionar_glifos.py              parte 3: glifos nuevos -> mi_letra.json (con .bak)
+requirements.txt                dependencias de ejecución
+requirements-dev.txt            dependencias de las pruebas (Pillow)
+ejemplo/mi_letra_ejemplo.json   fuente sintética para probar el fusionador
+pruebas/probar_flujo.py         prueba del flujo completo con datos sintéticos
+LICENSE                         MIT
+.gitignore                      excluye letra real, escaneos y salidas
 ```
+
+## Licencia
+
+MIT. Ver LICENSE.
