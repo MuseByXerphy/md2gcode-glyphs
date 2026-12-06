@@ -89,6 +89,8 @@ def _registrar_fuente():
             return FUENTE
         except Exception:
             continue
+    print("AVISO: no se encontró DejaVu Sans; las etiquetas saldrán como "
+          "código Unicode (U+03B1) en vez del símbolo.")
     return "Helvetica"
 
 
@@ -114,15 +116,15 @@ def dibujar_celda(c, x_pt, y_pt, simbolo, variante, fuente):
     c.setStrokeColorRGB(0.75, 0.75, 0.75)
     c.setLineWidth(0.5)
     c.rect(x_pt, y_pt, CELDA_ANCHO, CELDA_ALTO, stroke=1, fill=0)
-    # Guías (gris claro, para que el vectorizador las ignore: tinta < 160).
+    # Guías en gris claro 0.8 (≈204) para que el vectorizador las ignore:
+    # el umbral de tinta es 160. La base también va en 0.8 (antes iba en
+    # 0.6 ≈ 153 y el vectorizador la leía como tinta).
     c.setStrokeColorRGB(0.8, 0.8, 0.8)
-    # Línea base (continua, un poco más oscura).
-    c.setStrokeColorRGB(0.6, 0.6, 0.6)
+    # Línea base (continua).
     c.setLineWidth(1.0)
     c.line(x_pt, _y_pt_desde_em(BASELINE, y_pt),
            x_pt + CELDA_ANCHO, _y_pt_desde_em(BASELINE, y_pt))
     # Altura de mayúsculas (discontinua).
-    c.setStrokeColorRGB(0.8, 0.8, 0.8)
     c.setDash(4, 3)
     c.line(x_pt, _y_pt_desde_em(CAP_HEIGHT, y_pt),
            x_pt + CELDA_ANCHO, _y_pt_desde_em(CAP_HEIGHT, y_pt))
@@ -173,11 +175,13 @@ def generar(simbolos, variantes, ruta_pdf):
             if pagina_actual:
                 c.showPage()
             pagina_actual = pagina
-            # Título y marcas de registro en cada página. El título va 16 pt
-            # por debajo del margen para no tocar la marca superior-izquierda.
+            # Título y marcas de registro en cada página. El título
+            # empieza en x=60 porque la marca superior-izquierda ocupa
+            # x 36-48: si empieza en el margen, las letras se pegan a la
+            # marca y el vectorizador no la detecta.
             c.setFont(fuente, 12)
             c.setFillColorRGB(0, 0, 0)
-            c.drawString(MARGEN, ALTO_PAG - MARGEN - 16,
+            c.drawString(MARGEN + MARCA_LADO + 12, ALTO_PAG - MARGEN - 16,
                          "Símbolos para md2gcode — escribe con pluma negra")
             c.setFillColorRGB(0, 0, 0)
             for mx, my in ((MARGEN, MARGEN),
@@ -238,13 +242,13 @@ def _preguntar():
     print("Escríbelos separados por espacios. Ejemplos: α β π → ∑ √ $ # / _")
     texto = input("Símbolos: ").strip()
     simbolos = []
-    for s in texto.replace(",", " ").split():
+    for s in texto.split():
         if s not in simbolos:
             simbolos.append(s)
     while not simbolos:
         print("No escribiste ningún símbolo.")
         texto = input("Símbolos: ").strip()
-        for s in texto.replace(",", " ").split():
+        for s in texto.split():
             if s not in simbolos:
                 simbolos.append(s)
     try:
@@ -269,7 +273,7 @@ def main(argv=None):
 
     if args.simbolos:
         simbolos = []
-        for s in args.simbolos.replace(",", " ").split():
+        for s in args.simbolos.split():
             if s not in simbolos:
                 simbolos.append(s)
         variantes = _limitar_variantes(args.variantes)
@@ -302,7 +306,7 @@ def main(argv=None):
     print("Plantilla lista: %s (%d celdas, %d página(s))" %
           (salida, len(celdas), paginas))
     print("Geometría para el vectorizador: %s" % ruta_json)
-    print("Imprime en Carta al 100%%, escribe con pluma negra y escanea a 300 DPI.")
+    print("Imprime en Carta al 100%, escribe con pluma negra y escanea a 300 DPI.")
     return 0
 
 

@@ -18,8 +18,10 @@ a unidades EM (base -> y=250, cap -> y=750, borde izquierdo -> x=0).
 Uso:
 
     python3 vectorizar_simbolos.py escaneo.png plantilla.json
-    python3 vectorizar_simbolos.py escaneo.png plantilla.json --salida glifos_nuevos.json
+    python3 vectorizar_simbolos.py escaneo-p1.png escaneo-p2.png plantilla.json
     python3 vectorizar_simbolos.py escaneo.png plantilla.json --dpi 300 --anchos anchos.json
+
+Una plantilla de varias páginas necesita una imagen por página, en orden.
 
 El escaneo no guarda el orden temporal ni los levantamientos de pluma:
 cada componente conexa se traza como uno o varios trazos y en los cruces
@@ -38,6 +40,7 @@ archivo.json, p. ej. {"α": 300}.
 
 import argparse
 import json
+import os
 import sys
 
 import cv2
@@ -49,6 +52,8 @@ AREA_MIN_RUIDO = 10     # componentes menores se consideran ruido (px)
 EPSILON_SIMPLIFICAR = 1.5  # px, Douglas-Peucker al simplificar trazos
 MARGEN_ANCHO = 60.0     # unidades EM que se suman al x máximo para el width
 MARCA_LADO_PT = 12.0    # marcas de registro: cuadrados de 12x12 pt
+MARGEN_RECORTE_PT = 10.0  # el recorte se ensancha 10 pt a cada lado: la
+                          # tinta puede salirse un poco de la celda
 
 
 # --------------------------------------------------------------------------
@@ -102,12 +107,11 @@ def _centros_marcas(img_gris, dpi, marcas_pt, ancho_pag_pt, alto_pag_pt):
     return detectados, esperados
 
 
-def alinear_pagina(img_gris, plantilla, dpi):
-    """Alinea el escaneo a la geometría de la plantilla.
+def _intentar_alinear(img_gris, plantilla, dpi):
+    """Intenta alinear el escaneo con un DPI dado.
 
-    Devuelve (imagen_alineada, escala_px_por_pt). Con las 4 marcas usa una
-    transformación de perspectiva; con 3, una afín; con menos, usa el
-    escaneo tal cual (se asume que está derecho y al DPI indicado).
+    Devuelve (imagen_alineada, escala_px_por_pt, n_marcas). Con 4 marcas
+    usa perspectiva; con 3, afín; con menos, devuelve la imagen tal cual.
     """
     escala = dpi / 72.0
     ancho_px = int(round(plantilla["pagina"]["ancho_pt"] * escala))
@@ -121,14 +125,40 @@ def alinear_pagina(img_gris, plantilla, dpi):
         src = np.float32([detectados[n] for n in orden])
         dst = np.float32([esperados[n] for n in orden])
         m = cv2.getPerspectiveTransform(src, dst)
-        return cv2.warpPerspective(img_gris, m, (ancho_px, alto_px)), escala
+        return (cv2.warpPerspective(img_gris, m, (ancho_px, alto_px),
+                                    borderValue=255), escala, 4)
     if len(comunes) == 3:
         print("AVISO: solo se encontraron 3 marcas de registro; "
               "se alineó con esas 3.")
         src = np.float32([detectados[n] for n in comunes])
         dst = np.float32([esperados[n] for n in comunes])
         m = cv2.getAffineTransform(src, dst)
-        return cv2.warpAffine(img_gris, m, (ancho_px, alto_px)), escala
+        return (cv2.warpAffine(img_gris, m, (ancho_px, alto_px),
+                               borderValue=255), escala, 3)
+    return img_gris, escala, len(comunes)
+
+
+def alinear_pagina(img_gris, plantilla, dpi):
+    """Alinea el escaneo a la geometría de la plantilla.
+
+    Devuelve (imagen_alineada, escala_px_por_pt). Si con el DPI indicado
+    no se encuentran al menos 3 marcas, reintenta con el DPI estimado del
+    tamaño de la imagen (una Carta mide 11 pulgadas de alto). Si tampoco
+    así, usa el escaneo tal cual (se asume derecho y al DPI indicado).
+    """
+    alineada, escala, n = _intentar_alinear(img_gris, plantilla, dpi)
+    if n >= 3:
+        return alineada, escala
+    alto_px_img = img_gris.shape[0]
+    dpi_est = alto_px_img / 11.0  # alto de una Carta en pulgadas
+    if abs(dpi_est - dpi) > 5:
+        print("AVISO: con %d DPI solo se encontraron %d marcas; "
+              "reintentando con %d DPI (estimado del tamaño de la imagen)."
+              % (dpi, n, round(dpi_est)))
+        alineada2, escala2, n2 = _intentar_alinear(img_gris, plantilla,
+                                                   dpi_est)
+        if n2 >= 3:
+            return alineada2, escala2
     print("AVISO: no se encontraron suficientes marcas de registro; "
           "se usa el escaneo tal cual (revisa que esté derecho y a %d DPI)."
           % dpi)
@@ -281,24 +311,42 @@ def a_em(trazos_px, x0_px, base_y_px, escala_em_por_px):
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Vectoriza el escaneo de la plantilla a glifos nuevos.")
-    ap.add_argument("escaneo", help="Imagen escaneada de la plantilla (PNG/JPG)")
+    ap.add_argument("escaneo", nargs="+",
+                    help="Imágenes escaneadas, una por página y en orden "
+                         "(PNG/JPG). Una plantilla de 2 páginas necesita 2 imágenes.")
     ap.add_argument("plantilla", help="plantilla.json generado por generar_plantilla.py")
     ap.add_argument("--salida", default="glifos_nuevos.json",
                     help="Archivo JSON de salida (por defecto glifos_nuevos.json)")
     ap.add_argument("--vista-previa", default="vista_previa.png",
-                    help="Imagen de revisión con las polilíneas (por defecto vista_previa.png)")
+                    help="Imagen de revisión con las polilíneas (por defecto vista_previa.png; "
+                         "con varias páginas se guarda una por página: vista_previa-p1.png, ...)")
     ap.add_argument("--dpi", type=int, default=300,
-                    help="DPI del escaneo (por defecto 300)")
+                    help="DPI del escaneo (por defecto 300). Si con ese DPI no se "
+                         "encuentran las marcas, se estima del tamaño de la imagen.")
     ap.add_argument("--anchos", help="JSON opcional {simbolo: width} para fijar anchos")
     args = ap.parse_args(argv)
 
     with open(args.plantilla, encoding="utf-8") as f:
         plantilla = json.load(f)
-    img = cv2.imread(args.escaneo, cv2.IMREAD_GRAYSCALE)
-    if img is None:
-        print("ERROR: no se pudo leer el escaneo: %s" % args.escaneo)
+    n_paginas = max(c.get("pagina", 1) for c in plantilla["celdas"])
+    if len(args.escaneo) < n_paginas:
+        print("ERROR: la plantilla tiene %d página(s) y solo se dieron %d "
+              "imagen(es). Pasa una imagen por página, en orden."
+              % (n_paginas, len(args.escaneo)))
         return 1
-    alineada, escala = alinear_pagina(img, plantilla, args.dpi)
+    if len(args.escaneo) > n_paginas:
+        print("AVISO: se dieron %d imágenes para %d página(s); se usan las "
+              "primeras %d." % (len(args.escaneo), n_paginas, n_paginas))
+    paginas = {}
+    vistas = {}
+    for n, ruta in enumerate(args.escaneo[:n_paginas], start=1):
+        img = cv2.imread(ruta, cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            print("ERROR: no se pudo leer el escaneo: %s" % ruta)
+            return 1
+        alineada, escala = alinear_pagina(img, plantilla, args.dpi)
+        paginas[n] = (alineada, escala)
+        vistas[n] = cv2.cvtColor(alineada, cv2.COLOR_GRAY2BGR)
 
     anchos_fijos = {}
     if args.anchos:
@@ -308,18 +356,23 @@ def main(argv=None):
     alto_pag_pt = plantilla["pagina"]["alto_pt"]
     glifos = {}
     orden_simbolos = []
-    vista = cv2.cvtColor(alineada, cv2.COLOR_GRAY2BGR)
 
     for celda in plantilla["celdas"]:
         simbolo = celda["simbolo"]
         if simbolo not in glifos:
             glifos[simbolo] = {"width": 0.0, "variants": []}
             orden_simbolos.append(simbolo)
+        pagina = celda.get("pagina", 1)
+        alineada, escala = paginas[pagina]
+        vista = vistas[pagina]
         # Recorte de la celda: puntos PDF (origen abajo-izquierda) a px
-        # de imagen (origen arriba-izquierda).
-        x_px = int(round(celda["x_pt"] * escala))
+        # de imagen (origen arriba-izquierda). El recorte se ensancha
+        # MARGEN_RECORTE_PT a cada lado para no perder la tinta que se
+        # sale un poco de la celda; x0_px es el borde izquierdo de la
+        # celda dentro del recorte.
+        x_px = int(round((celda["x_pt"] - MARGEN_RECORTE_PT) * escala))
         y_sup_px = int(round((alto_pag_pt - celda["y_pt"] - celda["alto_pt"]) * escala))
-        w_px = int(round(celda["ancho_pt"] * escala))
+        w_px = int(round((celda["ancho_pt"] + 2 * MARGEN_RECORTE_PT) * escala))
         h_px = int(round(celda["alto_pt"] * escala))
         recorte = alineada[y_sup_px:y_sup_px + h_px, x_px:x_px + w_px]
         if recorte.size == 0:
@@ -334,7 +387,7 @@ def main(argv=None):
         base_en_recorte = h_px - base_y_px
         cap_en_recorte = h_px - cap_y_px
         escala_em = 500.0 / max(1.0, (base_en_recorte - cap_en_recorte))
-        x0_px = 0.0  # borde izquierdo de la celda = x 0
+        x0_px = MARGEN_RECORTE_PT * escala  # borde izquierdo de la celda = x 0
         trazos_em = a_em(trazos_px, x0_px, base_en_recorte, escala_em)
         # Quitar motitas: trazos diminutos (polvo o salpicaduras del
         # escaneo) cuando la variante tiene otros trazos. Un punto real
@@ -359,7 +412,9 @@ def main(argv=None):
         for trazo in trazos_em:
             pts = []
             for (x_em, y_em) in trazo:
-                px = x_px + x_em / escala_em
+                # x_px es el borde izquierdo del recorte; x0_px, el de la
+                # celda dentro del recorte.
+                px = x_px + x0_px + x_em / escala_em
                 py = y_sup_px + base_en_recorte - (y_em - 250.0) / escala_em
                 pts.append((px, py))
             pts = np.array(pts, dtype=np.int32).reshape(-1, 1, 2)
@@ -402,7 +457,14 @@ def main(argv=None):
               "glyphs": {s: glifos[s] for s in orden_simbolos if s in glifos}}
     with open(args.salida, "w", encoding="utf-8") as f:
         json.dump(salida, f, ensure_ascii=False, indent=2)
-    cv2.imwrite(args.vista_previa, vista)
+    if len(vistas) == 1:
+        cv2.imwrite(args.vista_previa, vistas[1])
+        ruta_previa = args.vista_previa
+    else:
+        base, ext = os.path.splitext(args.vista_previa)
+        for n, v in sorted(vistas.items()):
+            cv2.imwrite("%s-p%d%s" % (base, n, ext), v)
+        ruta_previa = "%s-p1%s, %s-p2%s, ..." % (base, ext, base, ext)
 
     n_var = sum(len(g["variants"]) for g in salida["glyphs"].values())
     print("Glifos nuevos: %d símbolos, %d variantes -> %s" %
@@ -410,7 +472,7 @@ def main(argv=None):
     for simbolo, g in salida["glyphs"].items():
         print("  %s: width %.1f, %d variante(s)" %
               (simbolo, g["width"], len(g["variants"])))
-    print("Revisa la vista previa antes de fusionar: %s" % args.vista_previa)
+    print("Revisa la vista previa antes de fusionar: %s" % ruta_previa)
     print("Después: python3 fusionar_glifos.py %s mi_letra.json" % args.salida)
     return 0
 

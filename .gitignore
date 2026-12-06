@@ -1,9 +1,15 @@
 .venv/
 __pycache__/
 *.bak
+*.bak.*
 pruebas/salida/
-# Salidas que genera el flujo al usarse (no van al repo).
+# Salidas que genera el flujo al usarse (no van al repo). La letra real
+# es dato personal: nunca se sube mi_letra.json ni los escaneos.
 plantilla.pdf
 plantilla.json
+/plantilla.*
 glifos_nuevos.json
 vista_previa.png
+/mi_letra.json
+/mi_letra*.json
+/escaneo*
