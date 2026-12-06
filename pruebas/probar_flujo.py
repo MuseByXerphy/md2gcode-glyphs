@@ -9,6 +9,9 @@
    que la cabecera y los glifos originales quedan intactos. Con --fuente
    ruta/a/mi_letra.json se prueba contra otra fuente (p. ej. la real).
 5. Comprueba que la validación rechaza glifos malos sin tocar el archivo.
+6. Plantilla de 2 páginas (18 celdas): el vectorizador usa una imagen
+   por página y junta todas las variantes.
+7. Plantilla en blanco: cero glifos (las guías no se leen como tinta).
 
 Uso: .venv/bin/python pruebas/probar_flujo.py [--fuente ruta/a/mi_letra.json]
 """
@@ -73,8 +76,11 @@ TRAZOS = {
 }
 
 
-def dibujar_escaneo(plantilla):
-    """Dibuja la página completa a 300 DPI y la guarda como escaneo.png."""
+def dibujar_escaneo(plantilla, pagina=1, trazos=TRAZOS,
+                    nombre="escaneo.png"):
+    """Dibuja una página a 300 DPI y la guarda. Solo dibuja las celdas de
+    esa página; con trazos={} queda en blanco (guías y marcas, sin tinta).
+    """
     ancho_px = int(round(612 * ESCALA))
     alto_px = int(round(792 * ESCALA))
     img = Image.new("L", (ancho_px, alto_px), 255)
@@ -85,19 +91,21 @@ def dibujar_escaneo(plantilla):
         d.rectangle([x0, y0, x0 + 12 * ESCALA, y0 + 12 * ESCALA], fill=0)
     # Celdas: guías en gris claro (204) y trazos en negro.
     for celda in plantilla["celdas"]:
+        if celda.get("pagina", 1) != pagina:
+            continue
         x0 = celda["x_pt"] * ESCALA
         y0 = (792 - celda["y_pt"] - celda["alto_pt"]) * ESCALA
         for y_em, gris in ((250.0, 204), (750.0, 204), (605.0, 204), (0.0, 204)):
             _, py = em_a_px_celda(0, y_em)
             d.line([x0, y0 + py, x0 + celda["ancho_pt"] * ESCALA, y0 + py],
                    fill=gris, width=2)
-        for trazo in TRAZOS[celda["simbolo"]]:
+        for trazo in trazos.get(celda["simbolo"], []):
             pts = []
             for (xe, ye) in trazo:
                 px, py = em_a_px_celda(xe, ye)
                 pts.append((x0 + px, y0 + py))
             d.line(pts, fill=0, width=8, joint="curve")
-    ruta = os.path.join(SALIDA, "escaneo.png")
+    ruta = os.path.join(SALIDA, nombre)
     img.save(ruta)
     return ruta
 
@@ -199,6 +207,48 @@ def main(argv=None):
     with open(ruta_copia, "rb") as f:
         comprobar(f.read() == antes_bytes,
                   "el archivo no cambió tras los rechazos")
+
+    print("6. Plantilla de 2 páginas (18 celdas)")
+    ruta_pdf2 = os.path.join(SALIDA, "plantilla-2pag.pdf")
+    celdas2 = generar_plantilla.generar(SIMBOLOS, 6, ruta_pdf2)
+    ruta_json2 = os.path.join(SALIDA, "plantilla-2pag.json")
+    plantilla2 = generar_plantilla.guardar_json(celdas2, ruta_json2)
+    comprobar(len(celdas2) == 18, "plantilla de 2 páginas con 18 celdas")
+    comprobar(max(c["pagina"] for c in celdas2) == 2, "repartida en 2 páginas")
+    ruta_esc1 = dibujar_escaneo(plantilla2, pagina=1,
+                                nombre="escaneo-2pag-p1.png")
+    ruta_esc2 = dibujar_escaneo(plantilla2, pagina=2,
+                                nombre="escaneo-2pag-p2.png")
+    ruta_nuevos2 = os.path.join(SALIDA, "glifos_nuevos-2pag.json")
+    ruta_previa2 = os.path.join(SALIDA, "vista_previa-2pag.png")
+    rc = vectorizar_simbolos.main([ruta_esc1, ruta_esc2, ruta_json2,
+                                   "--salida", ruta_nuevos2,
+                                   "--vista-previa", ruta_previa2,
+                                   "--dpi", str(DPI)])
+    comprobar(rc == 0, "vectorizador de 2 páginas termina sin error")
+    with open(ruta_nuevos2, encoding="utf-8") as f:
+        nuevos2 = json.load(f)
+    glifos2 = nuevos2["glyphs"]
+    comprobar(set(glifos2) == set(SIMBOLOS),
+              "los 3 símbolos están en la fusión de 2 páginas")
+    for simbolo in SIMBOLOS:
+        comprobar(len(glifos2[simbolo]["variants"]) == 6,
+                  "%s tiene 6 variantes (2 páginas)" % simbolo)
+
+    print("7. Plantilla en blanco: cero glifos")
+    ruta_blanco = dibujar_escaneo(plantilla, pagina=1, trazos={},
+                                  nombre="escaneo-blanco.png")
+    ruta_nuevos_b = os.path.join(SALIDA, "glifos_nuevos-blanco.json")
+    ruta_previa_b = os.path.join(SALIDA, "vista_previa-blanco.png")
+    rc = vectorizar_simbolos.main([ruta_blanco, ruta_json,
+                                   "--salida", ruta_nuevos_b,
+                                   "--vista-previa", ruta_previa_b,
+                                   "--dpi", str(DPI)])
+    comprobar(rc == 0, "vectorizador de plantilla en blanco termina sin error")
+    with open(ruta_nuevos_b, encoding="utf-8") as f:
+        nuevos_b = json.load(f)
+    comprobar(nuevos_b["glyphs"] == {},
+              "plantilla en blanco: 0 glifos (las guías no son tinta)")
 
     print()
     if FALLOS:

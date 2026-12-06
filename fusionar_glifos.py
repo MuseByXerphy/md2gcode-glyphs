@@ -11,7 +11,8 @@ el mismo formato) y añade sus glifos a mi_letra.json:
   2. No toca la cabecera (units_per_em, baseline, cap_height, tracking,
      space_w) ni los glifos que ya existen, salvo que se pase
      --sobrescribir para reemplazar una clave existente.
-  3. Hace un respaldo (mi_letra.json.bak) antes de escribir.
+  3. Hace un respaldo (mi_letra.json.bak, numerado .bak.1, .bak.2... si
+     ya existe uno) antes de escribir.
   4. Escribe en UTF-8 con ensure_ascii=False (las claves α, β, →, $...
      quedan literales) y en el mismo formato compacto del archivo original.
 
@@ -86,7 +87,10 @@ def validar_glifo(simbolo, glifo, existentes, sobrescribir, errores):
 
 
 def fusionar(ruta_nuevos, ruta_fuente, sobrescribir=False, respaldo=True):
-    """Fusiona y devuelve (n_antes, n_nuevos, n_despues). Lanza ValueError si algo falla."""
+    """Fusiona y devuelve (n_antes, n_nuevos, n_despues, ruta_bak).
+
+    Lanza ValueError si algo falla. ruta_bak es None si no se hizo respaldo.
+    """
     with open(ruta_nuevos, encoding="utf-8") as f:
         nuevos = json.load(f)
     if isinstance(nuevos, dict) and "glyphs" in nuevos:
@@ -99,7 +103,9 @@ def fusionar(ruta_nuevos, ruta_fuente, sobrescribir=False, respaldo=True):
     if not isinstance(fuente, dict) or "glyphs" not in fuente:
         raise ValueError("%s no es un objeto JSON con la clave 'glyphs'"
                          % ruta_fuente)
-    cabecera_antes = {k: fuente.get(k) for k in CABECERA}
+    # Solo se restauran las claves de cabecera que ya existían: si la
+    # fuente no trae tracking o space_w, no se inventan como null.
+    cabecera_antes = {k: fuente[k] for k in CABECERA if k in fuente}
     existentes = set(fuente["glyphs"])
     n_antes = len(existentes)
 
@@ -114,7 +120,14 @@ def fusionar(ruta_nuevos, ruta_fuente, sobrescribir=False, respaldo=True):
         raise ValueError("no hay glifos nuevos que fusionar")
 
     if respaldo:
+        # Respaldo numerado si ya existe uno: cada fusión guarda el
+        # estado anterior, no se pisa el .bak de la vez anterior.
         ruta_bak = ruta_fuente + ".bak"
+        if os.path.exists(ruta_bak):
+            n = 1
+            while os.path.exists("%s.bak.%d" % (ruta_fuente, n)):
+                n += 1
+            ruta_bak = "%s.bak.%d" % (ruta_fuente, n)
         shutil.copy2(ruta_fuente, ruta_bak)
     else:
         ruta_bak = None
