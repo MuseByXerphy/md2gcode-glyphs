@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Prueba del flujo completo con datos sintéticos (sin escribir a mano).
+
+1. Genera una plantilla de prueba (α, →, #; 2 variantes cada uno).
+2. Dibuja trazos sintéticos en las celdas, como si fuera un escaneo a 300 DPI
+   (con las 4 marcas de registro y las guías en gris claro).
+3. Corre el vectorizador y comprueba la estructura de glifos_nuevos.json.
+4. Corre el fusionador sobre una copia del mi_letra.json real y comprueba
+   que la cabecera y los 87 glifos originales quedan intactos (87 + 3).
+5. Comprueba que la validación rechaza glifos malos sin tocar el archivo.
+
+Uso: .venv/bin/python pruebas/probar_flujo.py
+"""
+
+import json
+import math
+import os
+import shutil
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import generar_plantilla
+import vectorizar_simbolos
+import fusionar_glifos
+
+from PIL import Image, ImageDraw
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SALIDA = os.path.join(RAIZ, "pruebas", "salida")
+DPI = 300
+ESCALA = DPI / 72.0
+SIMBOLOS = ["α", "→", "#"]
+VARIANTES = 2
+
+FALLOS = []
+
+
+def comprobar(cond, mensaje):
+    print(("  OK  " if cond else "  FALLO  ") + mensaje)
+    if not cond:
+        FALLOS.append(mensaje)
+
+
+def em_a_px_celda(x_em, y_em):
+    """EM -> px dentro de una celda (origen arriba-izquierda de la celda)."""
+    px = x_em * 0.1 * ESCALA
+    py = (1050.0 - y_em) * 0.1 * ESCALA
+    return px, py
+
+
+# Trazos sintéticos en EM (x 0..1200, y -150..1050).
+TRAZOS = {
+    "α": [
+        # Lazo (elipse) + cola.
+        [(300 + 180 * math.cos(a), 450 + 180 * math.sin(a))
+         for a in [i * math.pi / 12 for i in range(25)]],
+        [(480, 450), (620, 300), (700, 250)],
+    ],
+    "→": [
+        [(100, 500), (700, 500)],
+        [(700, 500), (580, 580)],
+        [(700, 500), (580, 420)],
+    ],
+    "#": [
+        [(300, 150), (300, 850)],
+        [(550, 150), (550, 850)],
+        [(150, 400), (700, 400)],
+        [(150, 650), (700, 650)],
+    ],
+}
+
+
+def dibujar_escaneo(plantilla):
+    """Dibuja la página completa a 300 DPI y la guarda como escaneo.png."""
+    ancho_px = int(round(612 * ESCALA))
+    alto_px = int(round(792 * ESCALA))
+    img = Image.new("L", (ancho_px, alto_px), 255)
+    d = ImageDraw.Draw(img)
+    # Marcas de registro (cuadrados negros de 12 pt).
+    for (mx, my) in plantilla["marcas_registro_pt"]:
+        x0, y0 = mx * ESCALA, (792 - my - 12) * ESCALA
+        d.rectangle([x0, y0, x0 + 12 * ESCALA, y0 + 12 * ESCALA], fill=0)
+    # Celdas: guías en gris claro (204) y trazos en negro.
+    for celda in plantilla["celdas"]:
+        x0 = celda["x_pt"] * ESCALA
+        y0 = (792 - celda["y_pt"] - celda["alto_pt"]) * ESCALA
+        for y_em, gris in ((250.0, 204), (750.0, 204), (605.0, 204), (0.0, 204)):
+            _, py = em_a_px_celda(0, y_em)
+            d.line([x0, y0 + py, x0 + celda["ancho_pt"] * ESCALA, y0 + py],
+                   fill=gris, width=2)
+        for trazo in TRAZOS[celda["simbolo"]]:
+            pts = []
+            for (xe, ye) in trazo:
+                px, py = em_a_px_celda(xe, ye)
+                pts.append((x0 + px, y0 + py))
+            d.line(pts, fill=0, width=8, joint="curve")
+    ruta = os.path.join(SALIDA, "escaneo.png")
+    img.save(ruta)
+    return ruta
+
+
+def main():
+    os.makedirs(SALIDA, exist_ok=True)
+    print("1. Generar plantilla de prueba")
+    ruta_pdf = os.path.join(SALIDA, "plantilla.pdf")
+    celdas = generar_plantilla.generar(SIMBOLOS, VARIANTES, ruta_pdf)
+    ruta_json = os.path.join(SALIDA, "plantilla.json")
+    plantilla = generar_plantilla.guardar_json(celdas, ruta_json)
+    comprobar(len(celdas) == 6, "plantilla con 6 celdas (3 símbolos x 2 variantes)")
+    comprobar(os.path.exists(ruta_pdf), "PDF generado")
+
+    print("2. Dibujar escaneo sintético a 300 DPI")
+    ruta_escaneo = dibujar_escaneo(plantilla)
+    comprobar(os.path.exists(ruta_escaneo), "escaneo.png generado")
+
+    print("3. Vectorizar")
+    ruta_nuevos = os.path.join(SALIDA, "glifos_nuevos.json")
+    ruta_previa = os.path.join(SALIDA, "vista_previa.png")
+    rc = vectorizar_simbolos.main([ruta_escaneo, ruta_json,
+                                   "--salida", ruta_nuevos,
+                                   "--vista-previa", ruta_previa,
+                                   "--dpi", str(DPI)])
+    comprobar(rc == 0, "vectorizador termina sin error")
+    with open(ruta_nuevos, encoding="utf-8") as f:
+        nuevos = json.load(f)
+    glifos = nuevos["glyphs"]
+    comprobar(set(glifos) == set(SIMBOLOS), "los 3 símbolos están en glifos_nuevos.json")
+    for simbolo in SIMBOLOS:
+        g = glifos[simbolo]
+        comprobar(len(g["variants"]) == VARIANTES,
+                  "%s tiene %d variantes" % (simbolo, VARIANTES))
+        comprobar(isinstance(g["width"], (int, float)) and g["width"] >= 0,
+                  "%s tiene width >= 0 (%.1f)" % (simbolo, g["width"]))
+        for variante in g["variants"]:
+            for trazo in variante:
+                comprobar(len(trazo) >= 2, "%s: cada trazo tiene >= 2 puntos" % simbolo)
+                for (x, y) in trazo:
+                    comprobar(math.isfinite(x) and math.isfinite(y),
+                              "%s: puntos finitos" % simbolo)
+                    comprobar(-300 <= x <= 1500 and -300 <= y <= 1300,
+                              "%s: puntos en rango EM razonable (%.1f, %.1f)"
+                              % (simbolo, x, y))
+    comprobar(os.path.exists(ruta_previa), "vista previa generada")
+
+    print("4. Fusionar sobre una copia de la fuente real (o la de ejemplo)")
+    ruta_real = os.path.join(os.path.expanduser("~"), "workspace", "md2gcode",
+                            "mi_letra.json")
+    if os.path.exists(ruta_real):
+        n_esperado = 87  # la letra real de Jose
+    else:
+        # Sin la letra real a mano (otro desarrollador), usa la de ejemplo.
+        ruta_real = os.path.join(RAIZ, "ejemplo", "mi_letra_ejemplo.json")
+        n_esperado = 3
+    ruta_copia = os.path.join(SALIDA, "mi_letra_copia.json")
+    shutil.copy2(ruta_real, ruta_copia)
+    with open(ruta_real, encoding="utf-8") as f:
+        original = json.load(f)
+    n_antes, n_nuevos, n_despues, bak = fusionar_glifos.fusionar(
+        ruta_nuevos, ruta_copia)
+    with open(ruta_copia, encoding="utf-8") as f:
+        fusionado = json.load(f)
+    comprobar(n_antes == n_esperado, "antes: %d glifos" % n_esperado)
+    comprobar(n_nuevos == 3, "añadidos: 3 glifos")
+    comprobar(n_despues == n_esperado + 3, "después: %d glifos" % (n_esperado + 3))
+    for k in ("units_per_em", "baseline", "cap_height", "tracking", "space_w"):
+        comprobar(fusionado[k] == original[k], "cabecera intacta: %s" % k)
+    for k, v in original["glyphs"].items():
+        comprobar(fusionado["glyphs"][k] == v, "glifo original intacto: %s" % k)
+    for simbolo in SIMBOLOS:
+        comprobar(simbolo in fusionado["glyphs"], "glifo nuevo presente: %s" % simbolo)
+    comprobar(bak is not None and os.path.exists(bak), "respaldo .bak creado")
+
+    print("5. La validación rechaza glifos malos sin tocar el archivo")
+    with open(ruta_copia, "rb") as f:
+        antes_bytes = f.read()
+    malos = {
+        "trazo de 1 punto": {"x": {"width": 10, "variants": [[[[0, 0]]]]}},
+        "width negativo": {"y": {"width": -5, "variants": [[[[0, 0], [10, 10]]]]}},
+        "clave existente": {"a": {"width": 10, "variants": [[[[0, 0], [10, 10]]]]}},
+        "sin variantes": {"z": {"width": 10, "variants": []}},
+    }
+    for nombre, fragmento in malos.items():
+        ruta_malo = os.path.join(SALIDA, "malo.json")
+        with open(ruta_malo, "w", encoding="utf-8") as f:
+            json.dump(fragmento, f, ensure_ascii=False)
+        try:
+            fusionar_glifos.fusionar(ruta_malo, ruta_copia)
+            comprobar(False, "rechaza glifo malo: %s" % nombre)
+        except ValueError:
+            comprobar(True, "rechaza glifo malo: %s" % nombre)
+    with open(ruta_copia, "rb") as f:
+        comprobar(f.read() == antes_bytes,
+                  "el archivo no cambió tras los rechazos")
+
+    print()
+    if FALLOS:
+        print("PRUEBA FALLIDA: %d comprobación(es) fallaron." % len(FALLOS))
+        return 1
+    print("PRUEBA COMPLETA: todo bien.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

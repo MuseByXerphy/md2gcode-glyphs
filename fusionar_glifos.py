@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Fusiona glifos nuevos en mi_letra.json (md2gcode).
+
+Toma el fragmento JSON de vectorizar_simbolos.py (o uno hecho a mano con
+el mismo formato) y añade sus glifos a mi_letra.json:
+
+  1. Valida cada glifo nuevo antes de tocar nada: clave de un solo
+     carácter Unicode, width numérico >= 0, al menos una variante, cada
+     trazo con 2 o más puntos [x, y] finitos. Si algo falla, no se
+     escribe nada y se explica qué glifo está mal.
+  2. No toca la cabecera (units_per_em, baseline, cap_height, tracking,
+     space_w) ni los glifos que ya existen, salvo que se pase
+     --sobrescribir para reemplazar una clave existente.
+  3. Hace un respaldo (mi_letra.json.bak) antes de escribir.
+  4. Escribe en UTF-8 con ensure_ascii=False (las claves α, β, →, $...
+     quedan literales) y en el mismo formato compacto del archivo original.
+
+Uso:
+
+    python3 fusionar_glifos.py glifos_nuevos.json mi_letra.json
+    python3 fusionar_glifos.py glifos_nuevos.json mi_letra.json --sobrescribir
+    python3 fusionar_glifos.py glifos_nuevos.json mi_letra.json --sin-respaldo
+
+Después comprueba el resultado con md2gcode.py: genera un PDF con los
+símbolos nuevos y revisa proporciones, separaciones y variantes.
+"""
+
+import argparse
+import json
+import math
+import os
+import shutil
+import sys
+
+CABECERA = ("units_per_em", "baseline", "cap_height", "tracking", "space_w")
+
+
+def _es_numero(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) \
+        and math.isfinite(v)
+
+
+def validar_glifo(simbolo, glifo, existentes, sobrescribir, errores):
+    """Valida un glifo nuevo. Añade mensajes a errores y devuelve True/False."""
+    if not isinstance(simbolo, str) or len(simbolo) != 1:
+        errores.append("clave %r: debe ser un solo carácter" % (simbolo,))
+        return False
+    if simbolo in existentes and not sobrescribir:
+        errores.append("clave %r: ya existe en mi_letra.json "
+                       "(usa --sobrescribir si de verdad quieres reemplazarla)"
+                       % simbolo)
+        return False
+    if not isinstance(glifo, dict):
+        errores.append("glifo %r: debe ser un objeto con width y variants" % simbolo)
+        return False
+    if "width" not in glifo or "variants" not in glifo:
+        errores.append("glifo %r: le falta width o variants" % simbolo)
+        return False
+    if not _es_numero(glifo["width"]) or glifo["width"] < 0:
+        errores.append("glifo %r: width debe ser un número >= 0 (es %r)"
+                       % (simbolo, glifo["width"]))
+        return False
+    variantes = glifo["variants"]
+    if not isinstance(variantes, list) or not variantes:
+        errores.append("glifo %r: variants debe ser una lista no vacía" % simbolo)
+        return False
+    for i, variante in enumerate(variantes):
+        if not isinstance(variante, list) or not variante:
+            errores.append("glifo %r variante %d: debe ser una lista de trazos "
+                           "no vacía" % (simbolo, i + 1))
+            return False
+        for j, trazo in enumerate(variante):
+            if not isinstance(trazo, list) or len(trazo) < 2:
+                errores.append("glifo %r variante %d trazo %d: cada trazo "
+                               "necesita 2 o más puntos" % (simbolo, i + 1, j + 1))
+                return False
+            for k, punto in enumerate(trazo):
+                if (not isinstance(punto, (list, tuple)) or len(punto) != 2
+                        or not _es_numero(punto[0]) or not _es_numero(punto[1])):
+                    errores.append("glifo %r variante %d trazo %d punto %d: "
+                                   "debe ser [x, y] con números finitos"
+                                   % (simbolo, i + 1, j + 1, k + 1))
+                    return False
+    return True
+
+
+def fusionar(ruta_nuevos, ruta_fuente, sobrescribir=False, respaldo=True):
+    """Fusiona y devuelve (n_antes, n_nuevos, n_despues). Lanza ValueError si algo falla."""
+    with open(ruta_nuevos, encoding="utf-8") as f:
+        nuevos = json.load(f)
+    if isinstance(nuevos, dict) and "glyphs" in nuevos:
+        nuevos = nuevos["glyphs"]
+    if not isinstance(nuevos, dict):
+        raise ValueError("el archivo de glifos nuevos debe ser un objeto "
+                         "{simbolo: glifo} o {\"glyphs\": {...}}")
+    with open(ruta_fuente, encoding="utf-8") as f:
+        fuente = json.load(f)
+    if "glyphs" not in fuente:
+        raise ValueError("%s no tiene la clave 'glyphs'" % ruta_fuente)
+    cabecera_antes = {k: fuente.get(k) for k in CABECERA}
+    existentes = set(fuente["glyphs"])
+    n_antes = len(existentes)
+
+    errores = []
+    validos = {}
+    for simbolo, glifo in nuevos.items():
+        if validar_glifo(simbolo, glifo, existentes, sobrescribir, errores):
+            validos[simbolo] = glifo
+    if errores:
+        raise ValueError("glifos nuevos no válidos:\n  - " + "\n  - ".join(errores))
+    if not validos:
+        raise ValueError("no hay glifos nuevos que fusionar")
+
+    if respaldo:
+        ruta_bak = ruta_fuente + ".bak"
+        shutil.copy2(ruta_fuente, ruta_bak)
+    else:
+        ruta_bak = None
+
+    for simbolo, glifo in validos.items():
+        fuente["glyphs"][simbolo] = glifo
+    # La cabecera no se toca: si el archivo nuevo trajera otros valores, se ignoran.
+    for k, v in cabecera_antes.items():
+        fuente[k] = v
+
+    with open(ruta_fuente, "w", encoding="utf-8") as f:
+        json.dump(fuente, f, ensure_ascii=False, separators=(",", ":"))
+    return n_antes, len(validos), len(fuente["glyphs"]), ruta_bak
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Fusiona glifos nuevos en mi_letra.json.")
+    ap.add_argument("nuevos", help="glifos_nuevos.json (de vectorizar_simbolos.py)")
+    ap.add_argument("fuente", help="mi_letra.json al que se añaden los glifos")
+    ap.add_argument("--sobrescribir", action="store_true",
+                    help="Permite reemplazar glifos que ya existen")
+    ap.add_argument("--sin-respaldo", action="store_true",
+                    help="No crea el respaldo mi_letra.json.bak (no recomendado)")
+    args = ap.parse_args(argv)
+
+    if not os.path.exists(args.nuevos):
+        print("ERROR: no existe el archivo de glifos nuevos: %s" % args.nuevos)
+        return 1
+    if not os.path.exists(args.fuente):
+        print("ERROR: no existe la fuente: %s" % args.fuente)
+        return 1
+    try:
+        n_antes, n_nuevos, n_despues, ruta_bak = fusionar(
+            args.nuevos, args.fuente, args.sobrescribir,
+            respaldo=not args.sin_respaldo)
+    except (ValueError, json.JSONDecodeError, OSError) as e:
+        print("ERROR: no se fusionó nada.\n%s" % e)
+        return 1
+    if ruta_bak:
+        print("Respaldo: %s" % ruta_bak)
+    print("Glifos antes: %d | añadidos: %d | total ahora: %d" %
+          (n_antes, n_nuevos, n_despues))
+    print("Comprueba el resultado con md2gcode.py y un texto con los símbolos nuevos.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
