@@ -40,6 +40,7 @@ archivo.json, p. ej. {"α": 300}.
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -76,8 +77,14 @@ def _centros_marcas(img_gris, dpi, marcas_pt, ancho_pag_pt, alto_pag_pt):
     candidatos = []
     for cnt in contornos:
         x, y, w, h = cv2.boundingRect(cnt)
-        if abs(w - lado_px) < lado_px * 0.5 and abs(h - lado_px) < lado_px * 0.5:
-            candidatos.append((x + w / 2.0, y + h / 2.0))
+        if abs(w - lado_px) > lado_px * 0.5 or abs(h - lado_px) > lado_px * 0.5:
+            continue
+        # Una mancha o un trazo cerca de una esquina puede tener el tamaño
+        # de una marca: se exige además que el contorno esté razonablemente
+        # relleno (área >= la mitad del rectángulo que lo encierra).
+        if cv2.contourArea(cnt) < 0.5 * w * h:
+            continue
+        candidatos.append((x + w / 2.0, y + h / 2.0))
     # Centros esperados en px de imagen (origen arriba-izquierda).
     # marcas_pt viene en puntos PDF (origen abajo-izquierda); el centro
     # de cada cuadrado está a +6 pt de su esquina inferior-izquierda.
@@ -159,9 +166,25 @@ def alinear_pagina(img_gris, plantilla, dpi):
                                                    dpi_est)
         if n2 >= 3:
             return alineada2, escala2
-    print("AVISO: no se encontraron suficientes marcas de registro; "
-          "se usa el escaneo tal cual (revisa que esté derecho y a %d DPI)."
-          % dpi)
+    # Sin suficientes marcas no se puede alinear: se usa el escaneo tal
+    # cual, pero solo vale si la página empieza en la esquina de la
+    # imagen y mide lo esperado. Si el escáner añadió márgenes, los
+    # recortes salen desplazados.
+    alto_esp = plantilla["pagina"]["alto_pt"] * escala
+    ancho_esp = plantilla["pagina"]["ancho_pt"] * escala
+    alto_img, ancho_img = img_gris.shape[:2]
+    if (abs(alto_img - alto_esp) > 0.05 * alto_esp
+            or abs(ancho_img - ancho_esp) > 0.05 * ancho_esp):
+        print("AVISO: no se encontraron suficientes marcas de registro y "
+              "la imagen mide %dx%d px, no %dx%d px (Carta a %d DPI): "
+              "parece que el escaneo tiene márgenes. Los glifos pueden "
+              "salir desplazados; escanea solo la hoja, sin márgenes."
+              % (ancho_img, alto_img, round(ancho_esp), round(alto_esp),
+                 dpi))
+    else:
+        print("AVISO: no se encontraron suficientes marcas de registro; "
+              "se usa el escaneo tal cual (revisa que esté derecho y a "
+              "%d DPI)." % dpi)
     return img_gris, escala
 
 
@@ -339,6 +362,60 @@ def a_em(trazos_px, x0_px, base_y_px, escala_em_por_px, baseline=250.0):
     return trazos_em
 
 
+def _validar_plantilla(plantilla):
+    """Comprueba que plantilla.json tenga la estructura que se espera.
+
+    Lanza ValueError con el problema. No valida los valores de cada celda
+    más allá de que sean números finitos.
+    """
+    if not isinstance(plantilla, dict):
+        raise ValueError("plantilla.json no es un objeto JSON")
+    formato = plantilla.get("format")
+    if formato is not None and formato != "md2gcode-plantilla-v1":
+        raise ValueError("formato de plantilla no reconocido: %r (se esperaba "
+                         "'md2gcode-plantilla-v1')" % (formato,))
+    pagina = plantilla.get("pagina")
+    if not isinstance(pagina, dict):
+        raise ValueError("plantilla.json no tiene la clave 'pagina'")
+    for k in ("ancho_pt", "alto_pt"):
+        v = pagina.get(k)
+        if not _es_numero(v) or v <= 0:
+            raise ValueError("plantilla.json: 'pagina.%s' debe ser un número "
+                             "mayor que 0" % k)
+    marcas = plantilla.get("marcas_registro_pt")
+    if not isinstance(marcas, list) or len(marcas) != 4:
+        raise ValueError("plantilla.json: 'marcas_registro_pt' debe tener "
+                         "4 marcas")
+    for m in marcas:
+        if (not isinstance(m, (list, tuple)) or len(m) != 2
+                or not all(_es_numero(v) for v in m)):
+            raise ValueError("plantilla.json: cada marca debe ser [x, y] con "
+                             "números")
+    celdas = plantilla.get("celdas")
+    if not isinstance(celdas, list) or not celdas:
+        raise ValueError("plantilla.json no tiene celdas")
+    for c in celdas:
+        if not isinstance(c, dict):
+            raise ValueError("plantilla.json: cada celda debe ser un objeto")
+        for k in ("simbolo", "variante", "pagina", "x_pt", "y_pt",
+                  "ancho_pt", "alto_pt", "base_y_pt", "cap_y_pt"):
+            if k not in c:
+                raise ValueError("plantilla.json: falta '%s' en una celda" % k)
+        for k in ("x_pt", "y_pt", "ancho_pt", "alto_pt", "base_y_pt",
+                  "cap_y_pt"):
+            if not _es_numero(c[k]):
+                raise ValueError("plantilla.json: '%s' de una celda debe ser "
+                                 "un número" % k)
+        if not isinstance(c["pagina"], int) or c["pagina"] < 1:
+            raise ValueError("plantilla.json: 'pagina' de una celda debe ser "
+                             "un entero mayor que 0")
+
+
+def _es_numero(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) \
+        and math.isfinite(v)
+
+
 # --------------------------------------------------------------------------
 # Programa principal
 # --------------------------------------------------------------------------
@@ -359,10 +436,23 @@ def main(argv=None):
                     help="DPI del escaneo (por defecto 300). Si con ese DPI no se "
                          "encuentran las marcas, se estima del tamaño de la imagen.")
     ap.add_argument("--anchos", help="JSON opcional {simbolo: width} para fijar anchos")
+    ap.add_argument("--sin-filtro-motitas", action="store_true",
+                    help="No quita los trazos diminutos lejos de la tinta "
+                         "(por defecto se quitan como polvo del escaneo)")
     args = ap.parse_args(argv)
 
-    with open(args.plantilla, encoding="utf-8") as f:
-        plantilla = json.load(f)
+    if args.dpi < 72 or args.dpi > 1200:
+        print("ERROR: --dpi debe estar entre 72 y 1200 (se dio %d)."
+              % args.dpi)
+        return 1
+
+    try:
+        with open(args.plantilla, encoding="utf-8") as f:
+            plantilla = json.load(f)
+        _validar_plantilla(plantilla)
+    except (ValueError, json.JSONDecodeError, OSError) as e:
+        print("ERROR: plantilla no válida: %s" % e)
+        return 1
     n_paginas = max(c.get("pagina", 1) for c in plantilla["celdas"])
     if len(args.escaneo) < n_paginas:
         print("ERROR: la plantilla tiene %d página(s) y solo se dieron %d "
@@ -385,8 +475,20 @@ def main(argv=None):
 
     anchos_fijos = {}
     if args.anchos:
-        with open(args.anchos, encoding="utf-8") as f:
-            anchos_fijos = json.load(f)
+        try:
+            with open(args.anchos, encoding="utf-8") as f:
+                anchos_fijos = json.load(f)
+        except (json.JSONDecodeError, OSError) as e:
+            print("ERROR: no se pudo leer --anchos: %s" % e)
+            return 1
+        if not isinstance(anchos_fijos, dict):
+            print("ERROR: --anchos debe ser un objeto {simbolo: width}.")
+            return 1
+        for s, w in anchos_fijos.items():
+            if not _es_numero(w) or w < 0:
+                print("ERROR: --anchos: el width de %r debe ser un número "
+                      "mayor o igual que 0." % (s,))
+                return 1
 
     alto_pag_pt = plantilla["pagina"]["alto_pt"]
     baseline = plantilla.get("baseline", 250.0)
@@ -426,8 +528,10 @@ def main(argv=None):
         x0_px = MARGEN_RECORTE_PT * escala  # borde izquierdo de la celda = x 0
         trazos_em = a_em(trazos_px, x0_px, base_en_recorte, escala_em,
                          baseline=plantilla.get("baseline", 250.0))
-        # Quitar motitas del escaneo (ver quitar_motitas).
-        trazos_em = quitar_motitas(trazos_em)
+        # Quitar motitas del escaneo (ver quitar_motitas), salvo que se
+        # pida lo contrario.
+        if not args.sin_filtro_motitas:
+            trazos_em = quitar_motitas(trazos_em)
         if not trazos_em:
             print("AVISO: celda vacía (sin tinta): %s variante %d — se omite" %
                   (simbolo, celda["variante"]))
@@ -489,12 +593,19 @@ def main(argv=None):
     with open(args.salida, "w", encoding="utf-8") as f:
         json.dump(salida, f, ensure_ascii=False, indent=2)
     if len(vistas) == 1:
-        cv2.imwrite(args.vista_previa, vistas[1])
+        if not cv2.imwrite(args.vista_previa, vistas[1]):
+            print("ERROR: no se pudo escribir la vista previa: %s"
+                  % args.vista_previa)
+            return 1
         ruta_previa = args.vista_previa
     else:
         base, ext = os.path.splitext(args.vista_previa)
         for n, v in sorted(vistas.items()):
-            cv2.imwrite("%s-p%d%s" % (base, n, ext), v)
+            ruta_n = "%s-p%d%s" % (base, n, ext)
+            if not cv2.imwrite(ruta_n, v):
+                print("ERROR: no se pudo escribir la vista previa: %s"
+                      % ruta_n)
+                return 1
         ruta_previa = "%s-p1%s, %s-p2%s, ..." % (base, ext, base, ext)
 
     n_var = sum(len(g["variants"]) for g in salida["glyphs"].values())

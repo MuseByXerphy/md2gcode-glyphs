@@ -39,7 +39,6 @@ import os
 import sys
 
 from reportlab.lib.pagesizes import LETTER
-from reportlab.lib.units import inch
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
@@ -75,14 +74,16 @@ RUTAS_FUENTE = [
 ]
 
 
-def _registrar_fuente():
+def _registrar_fuente(ruta_opcional=None):
     """Registra DejaVu Sans (cubre griegas, flechas y símbolos).
 
-    Si no está disponible, usa Helvetica y las etiquetas salen como
-    código Unicode (U+03B1) en vez del glifo.
+    Si se pasa una ruta .ttf, se usa esa. Si no, se busca DejaVu en las
+    rutas habituales del sistema. Si no está en ninguna, usa Helvetica y
+    las etiquetas salen como código Unicode (U+03B1) en vez del glifo.
     """
-    for ruta in RUTAS_FUENTE:
-        if not os.path.exists(ruta):
+    rutas = ([ruta_opcional] if ruta_opcional else []) + RUTAS_FUENTE
+    for ruta in rutas:
+        if not ruta or not os.path.exists(ruta):
             continue
         try:
             pdfmetrics.registerFont(TTFont(FUENTE, ruta))
@@ -158,13 +159,17 @@ def _posiciones_celdas(n_celdas):
     return posiciones
 
 
-def generar(simbolos, variantes, ruta_pdf):
+def generar(simbolos, variantes, ruta_pdf, ruta_fuente=None):
     """Genera la plantilla PDF y devuelve la lista de celdas (geometría)."""
-    fuente = _registrar_fuente()
+    fuente = _registrar_fuente(ruta_fuente)
     celdas = []
     for simbolo in simbolos:
         for v in range(1, variantes + 1):
             celdas.append({"simbolo": simbolo, "variante": v})
+    if len(celdas) > 64:
+        print("AVISO: plantilla grande: %d celdas (%d página(s)). Revisa que "
+              "de verdad necesitas tantos símbolos."
+              % (len(celdas), (len(celdas) + 15) // 16))
     posiciones = _posiciones_celdas(len(celdas))
 
     c = canvas.Canvas(ruta_pdf, pagesize=LETTER)
@@ -269,6 +274,9 @@ def main(argv=None):
                     help="Variantes manuscritas por símbolo (1-6, por defecto 3)")
     ap.add_argument("--salida", default="plantilla.pdf",
                     help="Ruta del PDF (por defecto plantilla.pdf)")
+    ap.add_argument("--fuente",
+                    help="Ruta a un archivo .ttf para las etiquetas de la "
+                         "plantilla (por defecto busca DejaVu Sans en el sistema)")
     args = ap.parse_args(argv)
 
     if args.simbolos:
@@ -280,6 +288,14 @@ def main(argv=None):
         salida = args.salida
     else:
         simbolos, variantes, salida = _preguntar()
+
+    if not simbolos:
+        print("ERROR: no se dio ningún símbolo.")
+        return 1
+    if not salida.lower().endswith(".pdf"):
+        print("ERROR: la salida debe ser un PDF (terminar en .pdf): %s"
+              % salida)
+        return 1
 
     # Cada símbolo debe ser un solo carácter: el formato de la fuente
     # usa la clave literal (α, →, $...) y el fusionador lo exige.
@@ -299,7 +315,7 @@ def main(argv=None):
               "expresiones LaTeX. El glifo se puede crear igual, pero un $ "
               "literal en el texto se interpretará como LaTeX; revisa el "
               "README, sección 'El caso especial del $'.")
-    celdas = generar(simbolos, variantes, salida)
+    celdas = generar(simbolos, variantes, salida, ruta_fuente=args.fuente)
     ruta_json = os.path.splitext(salida)[0] + ".json"
     guardar_json(celdas, ruta_json)
     paginas = max(c["pagina"] for c in celdas)
