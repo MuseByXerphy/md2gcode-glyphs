@@ -132,15 +132,17 @@ amplía el archivo de la letra.
 `pruebas/probar_flujo.py` genera una plantilla de prueba, dibuja trazos
 sintéticos en las celdas como si fuera un escaneo a 300 DPI, corre el
 vectorizador y el fusionador sobre una copia del `mi_letra.json` real, y
-comprueba que la cabecera y los 87 glifos originales quedan intactos y
+comprueba que la cabecera y los glifos originales quedan intactos y
 que la validación rechaza glifos malos:
 
 ```
 .venv/bin/python pruebas/probar_flujo.py
 ```
 
-`ejemplo/mi_letra_ejemplo.json` es una fuente mínima (3 glifos con el
-formato real) para probar el fusionador sin tocar tu archivo.
+`ejemplo/mi_letra_ejemplo.json` es una fuente mínima sintética (3 glifos
+dibujados a propósito con líneas rectas, no letra de nadie) con el formato
+real, para probar el fusionador sin tocar tu archivo. En este repositorio
+no hay letra manuscrita real de nadie.
 
 ## Estructura del repositorio
 

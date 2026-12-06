@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prueba del flujo completo con datos sintéticos (sin escribir a mano).
 
-1. Genera una plantilla de prueba (α, →, #; 2 variantes cada uno).
+1. Genera una plantilla de prueba (Ω, →, #; 2 variantes cada uno).
 2. Dibuja trazos sintéticos en las celdas, como si fuera un escaneo a 300 DPI
    (con las 4 marcas de registro y las guías en gris claro).
 3. Corre el vectorizador y comprueba la estructura de glifos_nuevos.json.
@@ -30,7 +30,7 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SALIDA = os.path.join(RAIZ, "pruebas", "salida")
 DPI = 300
 ESCALA = DPI / 72.0
-SIMBOLOS = ["α", "→", "#"]
+SIMBOLOS = ["Ω", "→", "#"]
 VARIANTES = 2
 
 FALLOS = []
@@ -51,7 +51,7 @@ def em_a_px_celda(x_em, y_em):
 
 # Trazos sintéticos en EM (x 0..1200, y -150..1050).
 TRAZOS = {
-    "α": [
+    "Ω": [
         # Lazo (elipse) + cola.
         [(300 + 180 * math.cos(a), 450 + 180 * math.sin(a))
          for a in [i * math.pi / 12 for i in range(25)]],
@@ -146,16 +146,14 @@ def main():
     print("4. Fusionar sobre una copia de la fuente real (o la de ejemplo)")
     ruta_real = os.path.join(os.path.expanduser("~"), "workspace", "md2gcode",
                             "mi_letra.json")
-    if os.path.exists(ruta_real):
-        n_esperado = 87  # la letra real de Jose
-    else:
+    if not os.path.exists(ruta_real):
         # Sin la letra real a mano (otro desarrollador), usa la de ejemplo.
         ruta_real = os.path.join(RAIZ, "ejemplo", "mi_letra_ejemplo.json")
-        n_esperado = 3
     ruta_copia = os.path.join(SALIDA, "mi_letra_copia.json")
     shutil.copy2(ruta_real, ruta_copia)
     with open(ruta_real, encoding="utf-8") as f:
         original = json.load(f)
+    n_esperado = len(original["glyphs"])
     n_antes, n_nuevos, n_despues, bak = fusionar_glifos.fusionar(
         ruta_nuevos, ruta_copia)
     with open(ruta_copia, encoding="utf-8") as f:
