@@ -73,6 +73,14 @@ RUTAS_FUENTE = [
     "/usr/local/share/fonts/DejaVuSans.ttf",
 ]
 
+# El alfabeto completo para empezar una letra desde cero: los mismos 87
+# símbolos de una fuente típica de md2gcode (minúsculas, acentuadas y ñ,
+# mayúsculas, acentuadas y Ñ, dígitos y signos).
+ALFABETO = list("abcdefghijklmnopqrstuvwxyzáéíóúñ"
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÑ"
+                "0123456789"
+                "!\"'(),-.:;?¡¿")
+
 
 def _registrar_fuente(ruta_opcional=None):
     """Registra DejaVu Sans (cubre griegas, flechas y símbolos).
@@ -159,14 +167,15 @@ def _posiciones_celdas(n_celdas):
     return posiciones
 
 
-def generar(simbolos, variantes, ruta_pdf, ruta_fuente=None):
+def generar(simbolos, variantes, ruta_pdf, ruta_fuente=None,
+            aviso_grande=True):
     """Genera la plantilla PDF y devuelve la lista de celdas (geometría)."""
     fuente = _registrar_fuente(ruta_fuente)
     celdas = []
     for simbolo in simbolos:
         for v in range(1, variantes + 1):
             celdas.append({"simbolo": simbolo, "variante": v})
-    if len(celdas) > 64:
+    if aviso_grande and len(celdas) > 100:
         print("AVISO: plantilla grande: %d celdas (%d página(s)). Revisa que "
               "de verdad necesitas tantos símbolos."
               % (len(celdas), (len(celdas) + 15) // 16))
@@ -245,17 +254,24 @@ def _limitar_variantes(v):
 def _preguntar():
     print("¿Qué símbolos quieres añadir a tu letra?")
     print("Escríbelos separados por espacios. Ejemplos: α β π → ∑ √ $ # / _")
+    print("O escribe 'alfabeto' para el alfabeto completo (87 símbolos).")
     texto = input("Símbolos: ").strip()
-    simbolos = []
-    for s in texto.split():
-        if s not in simbolos:
-            simbolos.append(s)
-    while not simbolos:
-        print("No escribiste ningún símbolo.")
-        texto = input("Símbolos: ").strip()
+    if texto.lower() == "alfabeto":
+        simbolos = list(ALFABETO)
+    else:
+        simbolos = []
         for s in texto.split():
             if s not in simbolos:
                 simbolos.append(s)
+    while not simbolos:
+        print("No escribiste ningún símbolo.")
+        texto = input("Símbolos: ").strip()
+        if texto.lower() == "alfabeto":
+            simbolos = list(ALFABETO)
+        else:
+            for s in texto.split():
+                if s not in simbolos:
+                    simbolos.append(s)
     try:
         variantes = int(input("¿Cuántas variantes manuscritas por símbolo? [3]: ")
                         .strip() or "3")
@@ -270,6 +286,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Genera la plantilla PDF para escribir nuevos símbolos a mano.")
     ap.add_argument("--simbolos", help='Símbolos separados por espacios, p. ej. "α β →"')
+    ap.add_argument("--alfabeto", action="store_true",
+                    help="Usa el alfabeto completo (87 símbolos: a-z, "
+                         "acentuadas y ñ, A-Z, acentuadas y Ñ, 0-9 y signos)")
     ap.add_argument("--variantes", type=int, default=3,
                     help="Variantes manuscritas por símbolo (1-6, por defecto 3)")
     ap.add_argument("--salida", default="plantilla.pdf",
@@ -279,7 +298,11 @@ def main(argv=None):
                          "plantilla (por defecto busca DejaVu Sans en el sistema)")
     args = ap.parse_args(argv)
 
-    if args.simbolos:
+    if args.alfabeto:
+        simbolos = list(ALFABETO)
+        variantes = _limitar_variantes(args.variantes)
+        salida = args.salida
+    elif args.simbolos:
         simbolos = []
         for s in args.simbolos.split():
             if s not in simbolos:
@@ -315,7 +338,8 @@ def main(argv=None):
               "expresiones LaTeX. El glifo se puede crear igual, pero un $ "
               "literal en el texto se interpretará como LaTeX; revisa el "
               "README, sección 'El caso especial del $'.")
-    celdas = generar(simbolos, variantes, salida, ruta_fuente=args.fuente)
+    celdas = generar(simbolos, variantes, salida, ruta_fuente=args.fuente,
+                     aviso_grande=simbolos != list(ALFABETO))
     ruta_json = os.path.splitext(salida)[0] + ".json"
     guardar_json(celdas, ruta_json)
     paginas = max(c["pagina"] for c in celdas)

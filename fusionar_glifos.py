@@ -36,6 +36,10 @@ import tempfile
 import unicodedata
 
 CABECERA = ("units_per_em", "baseline", "cap_height", "tracking", "space_w")
+# Cabecera de una fuente nueva (la misma de mi_letra.json): se usa cuando
+# el archivo de destino no existe, para empezar una letra desde cero.
+CABECERA_NUEVA = {"units_per_em": 1000, "baseline": 250.0,
+                  "cap_height": 750.0, "tracking": 140.0, "space_w": 420.0}
 
 
 def _es_numero(v):
@@ -112,8 +116,16 @@ def fusionar(ruta_nuevos, ruta_fuente, sobrescribir=False, respaldo=True):
     if not isinstance(nuevos, dict):
         raise ValueError("el archivo de glifos nuevos debe ser un objeto "
                          "{simbolo: glifo} o {\"glyphs\": {...}}")
-    with open(ruta_fuente, encoding="utf-8") as f:
-        fuente = json.load(f)
+    if os.path.exists(ruta_fuente):
+        with open(ruta_fuente, encoding="utf-8") as f:
+            fuente = json.load(f)
+        existia = True
+    else:
+        # No hay fuente: se crea una nueva con la cabecera estándar.
+        # Es el primer paso para hacer tu propia letra desde cero.
+        fuente = dict(CABECERA_NUEVA)
+        fuente["glyphs"] = {}
+        existia = False
     if not isinstance(fuente, dict) or not isinstance(fuente.get("glyphs"),
                                                       dict):
         raise ValueError("%s no es un objeto JSON con 'glyphs' como objeto"
@@ -140,7 +152,7 @@ def fusionar(ruta_nuevos, ruta_fuente, sobrescribir=False, respaldo=True):
     if not validos:
         raise ValueError("no hay glifos nuevos que fusionar")
 
-    if respaldo:
+    if respaldo and existia:
         # Respaldo numerado si ya existe uno: cada fusión guarda el
         # estado anterior, no se pisa el .bak de la vez anterior.
         ruta_bak = ruta_fuente + ".bak"
@@ -191,9 +203,9 @@ def main(argv=None):
     if not os.path.exists(args.nuevos):
         print("ERROR: no existe el archivo de glifos nuevos: %s" % args.nuevos)
         return 1
-    if not os.path.exists(args.fuente):
-        print("ERROR: no existe la fuente: %s" % args.fuente)
-        return 1
+    # La fuente no tiene que existir: si no existe, se crea una nueva
+    # con la cabecera estándar (empezar una letra desde cero).
+    existia_fuente = os.path.exists(args.fuente)
     try:
         n_antes, n_nuevos, n_despues, ruta_bak = fusionar(
             args.nuevos, args.fuente, args.sobrescribir,
@@ -201,6 +213,8 @@ def main(argv=None):
     except (ValueError, TypeError, json.JSONDecodeError, OSError) as e:
         print("ERROR: no se fusionó nada.\n%s" % e)
         return 1
+    if not existia_fuente:
+        print("Fuente nueva: se creó %s con la cabecera estándar." % args.fuente)
     if ruta_bak:
         print("Respaldo: %s" % ruta_bak)
     print("Glifos antes: %d | añadidos: %d | total ahora: %d" %

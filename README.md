@@ -52,7 +52,12 @@ vectorizador.
 python3 generar_plantilla.py
 python3 generar_plantilla.py --simbolos "α β π → $ # / _" --variantes 3
 python3 generar_plantilla.py --simbolos "α β" --variantes 2 --salida mi_plantilla.pdf
+python3 generar_plantilla.py --alfabeto --variantes 2 --salida alfabeto.pdf
 ```
+
+Con `--alfabeto` genera el alfabeto completo (87 símbolos: a-z,
+acentuadas y ñ, A-Z, acentuadas y Ñ, 0-9 y signos). En modo interactivo
+escribe `alfabeto` cuando pregunte los símbolos.
 
 Reglas:
 
@@ -131,6 +136,10 @@ python3 fusionar_glifos.py glifos_nuevos.json mi_letra.json --sobrescribir
   no se inventa como null.
 - El archivo de glifos nuevos debe ser `md2gcode-glyphs-v1` (o un
   diccionario directo `{símbolo: glifo}`).
+- Si el archivo de destino no existe, se crea una fuente nueva con la
+  cabecera estándar (`units_per_em` 1000, `baseline` 250, `cap_height`
+  750, `tracking` 140, `space_w` 420). Sin respaldo, porque no había
+  nada que respaldar.
 - Respaldo: `mi_letra.json.bak`; si ya existe, `.bak.1`, `.bak.2`...
   La escritura es atómica (temporal + reemplazo). Para recuperar el
   respaldo: copia `mi_letra.json.bak` sobre `mi_letra.json`.
@@ -195,6 +204,21 @@ sintético (ver abajo); si quieres probar con tu letra, pasa
 `--fuente ruta/a/mi_letra.json`. En este repositorio no hay letra real
 de nadie: `ejemplo/mi_letra_ejemplo.json` son 3 glifos de líneas rectas.
 
+## Empezar desde cero
+
+Si no tienes letra, el alfabeto genera tu propia `mi_letra.json`:
+
+```
+python3 generar_plantilla.py --alfabeto --variantes 2 --salida alfabeto.pdf
+# imprime, escribe a mano, escanea a 300 DPI (una imagen por página)
+python3 vectorizar_simbolos.py escaneo-p1.png ... escaneo-p6.png alfabeto.json
+python3 fusionar_glifos.py glifos_nuevos.json mi_letra.json
+```
+
+El fusionador crea `mi_letra.json` si no existe. Después añade más
+símbolos igual que siempre (griegas, flechas, `$`...). Con 3 variantes,
+el alfabeto son 17 páginas; con 2, 11.
+
 ## El caso especial del `$`
 
 En md2gcode, `$...$` marca expresiones LaTeX (`_LATEX_RE`): un `$`
@@ -209,12 +233,13 @@ md2gcode; fuera de este proyecto.
 .venv/bin/python pruebas/probar_flujo.py --fuente ruta/a/mi_letra.json
 ```
 
-11 comprobaciones con datos sintéticos: plantilla, escaneo a 300 DPI,
+12 comprobaciones con datos sintéticos: plantilla, escaneo a 300 DPI,
 vectorización, fusión sobre una copia de la fuente de ejemplo (por
 defecto; `--fuente` para otra), rechazo de glifos malos, plantilla de
 2 páginas, plantilla en blanco (0 glifos), filtro de motitas, precisión
-geométrica, escaneo girado, respaldo numerado y fuente inválida. Los
-archivos van a `pruebas/salida/` (ignorado por Git).
+geométrica, escaneo girado, respaldo numerado y fuente inválida,
+alfabeto completo y fuente nueva desde cero. Los archivos van a
+`pruebas/salida/` (ignorado por Git).
 
 ## Problemas habituales
 
