@@ -1,0 +1,3 @@
+-r requirements.txt
+# Solo para las pruebas (pruebas/probar_flujo.py dibuja el escaneo sintético).
+Pillow==13.0.0

@@ -14,6 +14,12 @@
 7. Plantilla en blanco: cero glifos (las guías no se leen como tinta).
 8. El filtro de motitas: borra el polvo lejos de la tinta, pero no un
    punto pequeño pegado a su trazo.
+9. Precisión geométrica: los trazos vectorizados cubren lo mismo que los
+   trazos sintéticos de entrada (tolerancia 80 EM).
+10. Escaneo girado 1.5° y desplazado: la alineación con las marcas lo
+    corrige y los glifos salen con el mismo ancho (tolerancia 15%).
+11. Respaldo numerado (.bak, .bak.1...) y rechazo de una fuente truncada
+    o con 'glyphs' que no es un objeto, sin tocar el archivo.
 
 Uso: .venv/bin/python pruebas/probar_flujo.py [--fuente ruta/a/mi_letra.json]
 """
@@ -31,6 +37,7 @@ import generar_plantilla
 import vectorizar_simbolos
 import fusionar_glifos
 
+import cv2
 from PIL import Image, ImageDraw
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -269,6 +276,84 @@ def main(argv=None):
     comprobar(punto in limpios, "el punto pequeño de la 'i' se conserva")
     comprobar(vectorizar_simbolos.quitar_motitas([punto, motita]) != [],
               "si todos son diminutos, no se borra nada")
+
+    print("9. Precisión geométrica de los trazos vectorizados")
+    # Los trazos sintéticos de TRAZOS se dibujan tal cual; tras vectorizar,
+    # cada símbolo debe cubrir casi lo mismo (la x se normaliza a 0).
+    for simbolo in SIMBOLOS:
+        xs = [p[0] for t in TRAZOS[simbolo] for p in t]
+        ys = [p[1] for t in TRAZOS[simbolo] for p in t]
+        esp_x1, esp_y0, esp_y1 = max(xs) - min(xs), min(ys), max(ys)
+        oxs = [p[0] for v in glifos[simbolo]["variants"] for t in v for p in t]
+        oys = [p[1] for v in glifos[simbolo]["variants"] for t in v for p in t]
+        obs = (min(oxs), max(oxs), min(oys), max(oys))
+        comprobar(abs(obs[0]) <= 80 and abs(obs[1] - esp_x1) <= 80
+                  and abs(obs[2] - esp_y0) <= 80
+                  and abs(obs[3] - esp_y1) <= 80,
+                  "%s cubre x 0-%.0f, y %.0f-%.0f (observado %.0f-%.0f, "
+                  "%.0f-%.0f)" % (simbolo, esp_x1, esp_y0, esp_y1,
+                                  obs[0], obs[1], obs[2], obs[3]))
+
+    print("10. Escaneo girado y desplazado: la alineación lo corrige")
+    img = cv2.imread(ruta_escaneo, cv2.IMREAD_GRAYSCALE)
+    alto, ancho = img.shape
+    matriz = cv2.getRotationMatrix2D((ancho / 2, alto / 2), 1.5, 1.0)
+    matriz[0, 2] += 30
+    matriz[1, 2] += -20
+    girada = cv2.warpAffine(img, matriz, (ancho, alto), borderValue=255)
+    ruta_gir = os.path.join(SALIDA, "escaneo-girado.png")
+    cv2.imwrite(ruta_gir, girada)
+    ruta_nuevos_g = os.path.join(SALIDA, "glifos_nuevos-girado.json")
+    ruta_previa_g = os.path.join(SALIDA, "vista_previa-girado.png")
+    rc = vectorizar_simbolos.main([ruta_gir, ruta_json,
+                                   "--salida", ruta_nuevos_g,
+                                   "--vista-previa", ruta_previa_g,
+                                   "--dpi", str(DPI)])
+    comprobar(rc == 0, "vectorizador del escaneo girado termina sin error")
+    with open(ruta_nuevos_g, encoding="utf-8") as f:
+        nuevos_g = json.load(f)
+    glifos_g = nuevos_g["glyphs"]
+    comprobar(set(glifos_g) == set(SIMBOLOS),
+              "los 4 símbolos están en el escaneo girado")
+    for simbolo in SIMBOLOS:
+        w0 = glifos[simbolo]["width"]
+        w1 = glifos_g[simbolo]["width"]
+        comprobar(abs(w1 - w0) <= 0.15 * w0,
+                  "%s: width %.1f con el escaneo girado (era %.1f)"
+                  % (simbolo, w1, w0))
+
+    print("11. Respaldo numerado y fuente inválida")
+    ruta_f11 = os.path.join(SALIDA, "mi_letra_f11.json")
+    shutil.copy2(os.path.join(RAIZ, "ejemplo", "mi_letra_ejemplo.json"),
+                 ruta_f11)
+    with open(ruta_f11, encoding="utf-8") as f:
+        antes11 = f.read()
+    rc = fusionar_glifos.main([ruta_nuevos, ruta_f11])
+    comprobar(rc == 0, "primera fusión termina sin error")
+    comprobar(os.path.exists(ruta_f11 + ".bak"),
+              "primera fusión crea .bak")
+    rc = fusionar_glifos.main([ruta_nuevos, ruta_f11, "--sobrescribir"])
+    comprobar(rc == 0, "segunda fusión (sobrescribir) termina sin error")
+    comprobar(os.path.exists(ruta_f11 + ".bak.1"),
+              "segunda fusión crea .bak.1, no pisa el .bak")
+    with open(ruta_f11 + ".bak", encoding="utf-8") as f:
+        comprobar(f.read() == antes11, "el .bak guarda la fuente original")
+    ruta_trunc = os.path.join(SALIDA, "truncado.json")
+    with open(ruta_trunc, "w", encoding="utf-8") as f:
+        f.write('{"glyphs": {"a": ')
+    try:
+        fusionar_glifos.fusionar(ruta_nuevos, ruta_trunc)
+        comprobar(False, "fuente truncada: se rechaza")
+    except (ValueError, json.JSONDecodeError):
+        comprobar(True, "fuente truncada: se rechaza")
+    ruta_lista = os.path.join(SALIDA, "lista.json")
+    with open(ruta_lista, "w", encoding="utf-8") as f:
+        json.dump({"glyphs": []}, f)
+    try:
+        fusionar_glifos.fusionar(ruta_nuevos, ruta_lista)
+        comprobar(False, "'glyphs' como lista: se rechaza")
+    except ValueError:
+        comprobar(True, "'glyphs' como lista: se rechaza")
 
     print()
     if FALLOS:

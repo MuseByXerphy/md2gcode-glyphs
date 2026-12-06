@@ -33,6 +33,7 @@ import os
 import shutil
 import sys
 import tempfile
+import unicodedata
 
 CABECERA = ("units_per_em", "baseline", "cap_height", "tracking", "space_w")
 
@@ -46,6 +47,10 @@ def validar_glifo(simbolo, glifo, existentes, sobrescribir, errores):
     """Valida un glifo nuevo. Añade mensajes a errores y devuelve True/False."""
     if not isinstance(simbolo, str) or len(simbolo) != 1:
         errores.append("clave %r: debe ser un solo carácter" % (simbolo,))
+        return False
+    if unicodedata.category(simbolo).startswith("C"):
+        errores.append("clave %r: es un carácter de control, no imprimible"
+                       % (simbolo,))
         return False
     if simbolo in existentes and not sobrescribir:
         errores.append("clave %r: ya existe en mi_letra.json "
@@ -93,6 +98,15 @@ def fusionar(ruta_nuevos, ruta_fuente, sobrescribir=False, respaldo=True):
     """
     with open(ruta_nuevos, encoding="utf-8") as f:
         nuevos = json.load(f)
+    if isinstance(nuevos, dict):
+        formato = nuevos.get("format")
+        if formato is not None and formato != "md2gcode-glyphs-v1":
+            raise ValueError("formato de glifos nuevos no reconocido: %r (se "
+                             "esperaba 'md2gcode-glyphs-v1')" % (formato,))
+        upe = nuevos.get("units_per_em")
+        if upe is not None and (not _es_numero(upe) or upe <= 0):
+            raise ValueError("el campo 'units_per_em' debe ser un número "
+                             "mayor que 0")
     if isinstance(nuevos, dict) and "glyphs" in nuevos:
         nuevos = nuevos["glyphs"]
     if not isinstance(nuevos, dict):
@@ -100,9 +114,16 @@ def fusionar(ruta_nuevos, ruta_fuente, sobrescribir=False, respaldo=True):
                          "{simbolo: glifo} o {\"glyphs\": {...}}")
     with open(ruta_fuente, encoding="utf-8") as f:
         fuente = json.load(f)
-    if not isinstance(fuente, dict) or "glyphs" not in fuente:
-        raise ValueError("%s no es un objeto JSON con la clave 'glyphs'"
+    if not isinstance(fuente, dict) or not isinstance(fuente.get("glyphs"),
+                                                      dict):
+        raise ValueError("%s no es un objeto JSON con 'glyphs' como objeto"
                          % ruta_fuente)
+    # La cabecera, si está, debe ser numérica; si falta una clave, se
+    # tolera (no se inventa como null, se deja como estaba).
+    for k in CABECERA:
+        if k in fuente and not _es_numero(fuente[k]):
+            raise ValueError("%s: la cabecera '%s' debe ser un número"
+                             % (ruta_fuente, k))
     # Solo se restauran las claves de cabecera que ya existían: si la
     # fuente no trae tracking o space_w, no se inventan como null.
     cabecera_antes = {k: fuente[k] for k in CABECERA if k in fuente}
@@ -177,7 +198,7 @@ def main(argv=None):
         n_antes, n_nuevos, n_despues, ruta_bak = fusionar(
             args.nuevos, args.fuente, args.sobrescribir,
             respaldo=not args.sin_respaldo)
-    except (ValueError, json.JSONDecodeError, OSError) as e:
+    except (ValueError, TypeError, json.JSONDecodeError, OSError) as e:
         print("ERROR: no se fusionó nada.\n%s" % e)
         return 1
     if ruta_bak:
