@@ -20,6 +20,8 @@
     corrige y los glifos salen con el mismo ancho (tolerancia 15%).
 11. Respaldo numerado (.bak, .bak.1...) y rechazo de una fuente truncada
     o con 'glyphs' que no es un objeto, sin tocar el archivo.
+12. Alfabeto completo (87 símbolos, 6 páginas con 1 variante) y fusión
+    en una fuente que no existe: se crea con la cabecera estándar.
 
 Uso: .venv/bin/python pruebas/probar_flujo.py [--fuente ruta/a/mi_letra.json]
 """
@@ -354,6 +356,33 @@ def main(argv=None):
         comprobar(False, "'glyphs' como lista: se rechaza")
     except ValueError:
         comprobar(True, "'glyphs' como lista: se rechaza")
+
+    print("12. Alfabeto completo y fuente nueva desde cero")
+    ruta_pdf_a = os.path.join(SALIDA, "plantilla-alfabeto.pdf")
+    celdas_a = generar_plantilla.generar(generar_plantilla.ALFABETO, 1,
+                                         ruta_pdf_a)
+    comprobar(len(celdas_a) == 87, "el alfabeto tiene 87 símbolos")
+    comprobar(max(c["pagina"] for c in celdas_a) == 6,
+              "el alfabeto con 1 variante son 6 páginas")
+    comprobar(set(c["simbolo"] for c in celdas_a)
+              == set(generar_plantilla.ALFABETO),
+              "los 87 símbolos están en la plantilla")
+    ruta_f12 = os.path.join(SALIDA, "mi_letra_nueva.json")
+    rc = fusionar_glifos.main([ruta_nuevos, ruta_f12])
+    comprobar(rc == 0, "fusión en fuente nueva termina sin error")
+    comprobar(os.path.exists(ruta_f12), "se creó mi_letra_nueva.json")
+    comprobar(not os.path.exists(ruta_f12 + ".bak"),
+              "fuente nueva: no hay .bak (no había nada que respaldar)")
+    with open(ruta_f12, encoding="utf-8") as f:
+        nueva = json.load(f)
+    comprobar(nueva["units_per_em"] == 1000
+              and nueva["baseline"] == 250.0
+              and nueva["cap_height"] == 750.0
+              and nueva["tracking"] == 140.0
+              and nueva["space_w"] == 420.0,
+              "la fuente nueva tiene la cabecera estándar")
+    comprobar(set(nueva["glyphs"]) == set(SIMBOLOS),
+              "la fuente nueva tiene los glifos fusionados")
 
     print()
     if FALLOS:
