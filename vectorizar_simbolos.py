@@ -290,14 +290,49 @@ def _tamano_max(trazo):
     return max(max(xs) - min(xs), max(ys) - min(ys))
 
 
-def a_em(trazos_px, x0_px, base_y_px, escala_em_por_px):
-    """Convierte trazos en px a unidades EM (Y hacia arriba, base 250)."""
+def _hueco_entre(trazo, otros):
+    """Distancia en EM entre el cuadro del trazo y el de los otros trazos.
+
+    0 si se tocan o se cruzan; si no, la distancia entre sus cuadros.
+    """
+    xs = [p[0] for p in trazo]
+    ys = [p[1] for p in trazo]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    ox0 = min(p[0] for t in otros for p in t)
+    ox1 = max(p[0] for t in otros for p in t)
+    oy0 = min(p[1] for t in otros for p in t)
+    oy1 = max(p[1] for t in otros for p in t)
+    dx = max(ox0 - x1, x0 - ox1, 0.0)
+    dy = max(oy0 - y1, y0 - oy1, 0.0)
+    return (dx * dx + dy * dy) ** 0.5
+
+
+def quitar_motitas(trazos_em):
+    """Quita las motitas del escaneo (polvo, salpicaduras).
+
+    Solo se borra un trazo diminuto (menos de 25 unidades EM) si está
+    lejos del resto de la tinta (más de 100 EM). Un punto real, como el
+    de la "i", está pegado a su trazo aunque sea pequeño, así que no se
+    borra. Si todos los trazos son diminutos, se conservan.
+    """
+    if len(trazos_em) <= 1:
+        return trazos_em
+    filtrados = []
+    for t in trazos_em:
+        otros = [o for o in trazos_em if o is not t]
+        if _tamano_max(t) >= 25.0 or _hueco_entre(t, otros) <= 100.0:
+            filtrados.append(t)
+    return filtrados or trazos_em
+
+
+def a_em(trazos_px, x0_px, base_y_px, escala_em_por_px, baseline=250.0):
+    """Convierte trazos en px a unidades EM (Y hacia arriba, base `baseline`)."""
     trazos_em = []
     for trazo in trazos_px:
         pts = []
         for (x, y) in trazo:
             x_em = (x - x0_px) * escala_em_por_px
-            y_em = 250.0 + (base_y_px - y) * escala_em_por_px
+            y_em = baseline + (base_y_px - y) * escala_em_por_px
             pts.append([round(float(x_em), 1), round(float(y_em), 1)])
         if len(pts) >= 2:
             trazos_em.append(pts)
@@ -354,6 +389,7 @@ def main(argv=None):
             anchos_fijos = json.load(f)
 
     alto_pag_pt = plantilla["pagina"]["alto_pt"]
+    baseline = plantilla.get("baseline", 250.0)
     glifos = {}
     orden_simbolos = []
 
@@ -388,15 +424,10 @@ def main(argv=None):
         cap_en_recorte = h_px - cap_y_px
         escala_em = 500.0 / max(1.0, (base_en_recorte - cap_en_recorte))
         x0_px = MARGEN_RECORTE_PT * escala  # borde izquierdo de la celda = x 0
-        trazos_em = a_em(trazos_px, x0_px, base_en_recorte, escala_em)
-        # Quitar motitas: trazos diminutos (polvo o salpicaduras del
-        # escaneo) cuando la variante tiene otros trazos. Un punto real
-        # (".", el punto de la "i") mide más de 25 unidades EM, así que
-        # no se borra; si todos los trazos son diminutos, se conservan.
-        if len(trazos_em) > 1:
-            grandes = [t for t in trazos_em if _tamano_max(t) >= 25.0]
-            if grandes:
-                trazos_em = grandes
+        trazos_em = a_em(trazos_px, x0_px, base_en_recorte, escala_em,
+                         baseline=plantilla.get("baseline", 250.0))
+        # Quitar motitas del escaneo (ver quitar_motitas).
+        trazos_em = quitar_motitas(trazos_em)
         if not trazos_em:
             print("AVISO: celda vacía (sin tinta): %s variante %d — se omite" %
                   (simbolo, celda["variante"]))
@@ -415,7 +446,7 @@ def main(argv=None):
                 # x_px es el borde izquierdo del recorte; x0_px, el de la
                 # celda dentro del recorte.
                 px = x_px + x0_px + x_em / escala_em
-                py = y_sup_px + base_en_recorte - (y_em - 250.0) / escala_em
+                py = y_sup_px + base_en_recorte - (y_em - baseline) / escala_em
                 pts.append((px, py))
             pts = np.array(pts, dtype=np.int32).reshape(-1, 1, 2)
             cv2.polylines(vista, [pts], isClosed=False, color=(0, 0, 255),

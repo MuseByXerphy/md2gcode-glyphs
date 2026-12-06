@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prueba del flujo completo con datos sintéticos (sin escribir a mano).
 
-1. Genera una plantilla de prueba (Ω, →, #; 2 variantes cada uno).
+1. Genera una plantilla de prueba (Ω, →, #, $; 2 variantes cada uno).
 2. Dibuja trazos sintéticos en las celdas, como si fuera un escaneo a 300 DPI
    (con las 4 marcas de registro y las guías en gris claro).
 3. Corre el vectorizador y comprueba la estructura de glifos_nuevos.json.
@@ -9,9 +9,11 @@
    que la cabecera y los glifos originales quedan intactos. Con --fuente
    ruta/a/mi_letra.json se prueba contra otra fuente (p. ej. la real).
 5. Comprueba que la validación rechaza glifos malos sin tocar el archivo.
-6. Plantilla de 2 páginas (18 celdas): el vectorizador usa una imagen
+6. Plantilla de 2 páginas (24 celdas): el vectorizador usa una imagen
    por página y junta todas las variantes.
 7. Plantilla en blanco: cero glifos (las guías no se leen como tinta).
+8. El filtro de motitas: borra el polvo lejos de la tinta, pero no un
+   punto pequeño pegado a su trazo.
 
 Uso: .venv/bin/python pruebas/probar_flujo.py [--fuente ruta/a/mi_letra.json]
 """
@@ -35,7 +37,7 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SALIDA = os.path.join(RAIZ, "pruebas", "salida")
 DPI = 300
 ESCALA = DPI / 72.0
-SIMBOLOS = ["Ω", "→", "#"]
+SIMBOLOS = ["Ω", "→", "#", "$"]
 VARIANTES = 2
 
 FALLOS = []
@@ -72,6 +74,11 @@ TRAZOS = {
         [(550, 150), (550, 850)],
         [(150, 400), (700, 400)],
         [(150, 650), (700, 650)],
+    ],
+    "$": [
+        [(150, 700), (450, 700), (450, 500), (150, 500), (150, 300),
+         (450, 300)],
+        [(300, 150), (300, 850)],
     ],
 }
 
@@ -129,7 +136,7 @@ def main(argv=None):
     celdas = generar_plantilla.generar(SIMBOLOS, VARIANTES, ruta_pdf)
     ruta_json = os.path.join(SALIDA, "plantilla.json")
     plantilla = generar_plantilla.guardar_json(celdas, ruta_json)
-    comprobar(len(celdas) == 6, "plantilla con 6 celdas (3 símbolos x 2 variantes)")
+    comprobar(len(celdas) == 8, "plantilla con 8 celdas (4 símbolos x 2 variantes)")
     comprobar(os.path.exists(ruta_pdf), "PDF generado")
 
     print("2. Dibujar escaneo sintético a 300 DPI")
@@ -147,7 +154,7 @@ def main(argv=None):
     with open(ruta_nuevos, encoding="utf-8") as f:
         nuevos = json.load(f)
     glifos = nuevos["glyphs"]
-    comprobar(set(glifos) == set(SIMBOLOS), "los 3 símbolos están en glifos_nuevos.json")
+    comprobar(set(glifos) == set(SIMBOLOS), "los 4 símbolos están en glifos_nuevos.json")
     for simbolo in SIMBOLOS:
         g = glifos[simbolo]
         comprobar(len(g["variants"]) == VARIANTES,
@@ -176,8 +183,10 @@ def main(argv=None):
     with open(ruta_copia, encoding="utf-8") as f:
         fusionado = json.load(f)
     comprobar(n_antes == n_esperado, "antes: %d glifos" % n_esperado)
-    comprobar(n_nuevos == 3, "añadidos: 3 glifos")
-    comprobar(n_despues == n_esperado + 3, "después: %d glifos" % (n_esperado + 3))
+    comprobar(n_nuevos == len(SIMBOLOS),
+              "añadidos: %d glifos" % len(SIMBOLOS))
+    comprobar(n_despues == n_esperado + len(SIMBOLOS),
+              "después: %d glifos" % (n_esperado + len(SIMBOLOS)))
     for k in ("units_per_em", "baseline", "cap_height", "tracking", "space_w"):
         comprobar(fusionado[k] == original[k], "cabecera intacta: %s" % k)
     for k, v in original["glyphs"].items():
@@ -208,12 +217,12 @@ def main(argv=None):
         comprobar(f.read() == antes_bytes,
                   "el archivo no cambió tras los rechazos")
 
-    print("6. Plantilla de 2 páginas (18 celdas)")
+    print("6. Plantilla de 2 páginas (24 celdas)")
     ruta_pdf2 = os.path.join(SALIDA, "plantilla-2pag.pdf")
     celdas2 = generar_plantilla.generar(SIMBOLOS, 6, ruta_pdf2)
     ruta_json2 = os.path.join(SALIDA, "plantilla-2pag.json")
     plantilla2 = generar_plantilla.guardar_json(celdas2, ruta_json2)
-    comprobar(len(celdas2) == 18, "plantilla de 2 páginas con 18 celdas")
+    comprobar(len(celdas2) == 24, "plantilla de 2 páginas con 24 celdas")
     comprobar(max(c["pagina"] for c in celdas2) == 2, "repartida en 2 páginas")
     ruta_esc1 = dibujar_escaneo(plantilla2, pagina=1,
                                 nombre="escaneo-2pag-p1.png")
@@ -230,7 +239,7 @@ def main(argv=None):
         nuevos2 = json.load(f)
     glifos2 = nuevos2["glyphs"]
     comprobar(set(glifos2) == set(SIMBOLOS),
-              "los 3 símbolos están en la fusión de 2 páginas")
+              "los 4 símbolos están en la fusión de 2 páginas")
     for simbolo in SIMBOLOS:
         comprobar(len(glifos2[simbolo]["variants"]) == 6,
                   "%s tiene 6 variantes (2 páginas)" % simbolo)
@@ -249,6 +258,17 @@ def main(argv=None):
         nuevos_b = json.load(f)
     comprobar(nuevos_b["glyphs"] == {},
               "plantilla en blanco: 0 glifos (las guías no son tinta)")
+
+    print("8. El filtro de motitas no borra puntos reales")
+    tallo = [[100.0, 200.0], [100.0, 800.0]]
+    punto = [[150.0, 850.0], [165.0, 850.0], [165.0, 865.0], [150.0, 865.0]]
+    motita = [[500.0, 200.0], [512.0, 202.4]]
+    limpios = vectorizar_simbolos.quitar_motitas([tallo, punto, motita])
+    comprobar(len(limpios) == 2,
+              "motita lejos se borra, punto pegado se queda")
+    comprobar(punto in limpios, "el punto pequeño de la 'i' se conserva")
+    comprobar(vectorizar_simbolos.quitar_motitas([punto, motita]) != [],
+              "si todos son diminutos, no se borra nada")
 
     print()
     if FALLOS:
