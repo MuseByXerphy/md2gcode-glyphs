@@ -161,10 +161,11 @@ def generar(simbolos, variantes, ruta_pdf):
             if pagina_actual:
                 c.showPage()
             pagina_actual = pagina
-            # Título y marcas de registro en cada página.
+            # Título y marcas de registro en cada página. El título va 16 pt
+            # por debajo del margen para no tocar la marca superior-izquierda.
             c.setFont(fuente, 12)
             c.setFillColorRGB(0, 0, 0)
-            c.drawString(MARGEN, ALTO_PAG - MARGEN,
+            c.drawString(MARGEN, ALTO_PAG - MARGEN - 16,
                          "Símbolos para md2gcode — escribe con pluma negra")
             c.setFillColorRGB(0, 0, 0)
             for mx, my in ((MARGEN, MARGEN),
