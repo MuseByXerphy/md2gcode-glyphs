@@ -69,11 +69,16 @@ Detalles que importan si vas a modificarlo:
   cada componente conexa se traza como uno o varios trazos y en los
   cruces el trazo se parte (el dibujo final es el mismo, solo cambia el
   número de trazos).
-- El ancho (`width`) es avance, no extensión geométrica: se calcula como
-  el x máximo de la tinta + 60 unidades. Con `--anchos archivo.json`
-  (`{"α": 300}`) lo fijas a mano. Revisa el ancho antes de fusionar: un
-  punto `.` tiene width 0.0 en el archivo original aunque su tinta ocupe
-  unos píxeles, y una flecha puede necesitar espacio tras la punta.
+- El ancho (`width`) es avance, no extensión geométrica: la tinta se
+  corre para que empiece en x=0 (como en la letra original, donde la "a"
+  empieza en x=0) y el width es el ancho de la tinta + 60 unidades. Con
+  `--anchos archivo.json` (`{"α": 300}`) lo fijas a mano. Revisa el ancho
+  antes de fusionar: un punto `.` tiene width 0.0 en el archivo original
+  aunque su tinta ocupe unos píxeles, y una flecha puede necesitar
+  espacio tras la punta.
+- Las motitas del escaneo (polvo, salpicaduras) se quitan: un trazo
+  diminuto (menos de 25 unidades EM en su dimensión mayor) se borra
+  cuando la variante tiene otros trazos. Un punto real no se borra.
 - Una celda vacía se omite con un aviso; un símbolo sin variantes con
   tinta no se emite.
 - Las guías de la plantilla se dibujan en gris claro (valor ~204) para que

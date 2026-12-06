@@ -28,9 +28,12 @@ el trazo se parte (el dibujo final es el mismo). Revisa la vista previa
 sobre el escaneo. Si un trazo quedó mal, corrige glifos_nuevos.json a
 mano antes de pasarlo a fusionar_glifos.py.
 
-El ancho (width) es avance, no extensión geométrica: se calcula como el
-x máximo de la tinta de todas las variantes + 60 unidades de margen.
-Puedes fijar anchos a mano con --anchos archivo.json, p. ej. {"α": 300}.
+El ancho (width) es avance, no extensión geométrica: la tinta se corre
+para que empiece en x=0 (como en la letra original) y el width es el
+ancho de la tinta + 60 unidades de margen. Las motitas del escaneo se
+quitan: un trazo diminuto (menos de 25 unidades EM) se borra cuando la
+variante tiene otros trazos. Puedes fijar anchos a mano con --anchos
+archivo.json, p. ej. {"α": 300}.
 """
 
 import argparse
@@ -52,16 +55,12 @@ MARGEN_ANCHO = 60.0     # unidades EM que se suman al x máximo para el width
 # --------------------------------------------------------------------------
 
 def _centros_marcas(img_gris, dpi, marcas_pt, ancho_pag_pt, alto_pag_pt):
-    """Busca las 4 marcas de registro negras y devuelve sus centros en px.
+    """Busca las marcas de registro negras.
 
-    Las marcas son cuadrados de 12 pt en las esquinas de la página. Para
-    no confundirlas con letras de las etiquetas, cada candidato se asigna
-    a la esquina esperada más cercana (el escaneo está más o menos derecho).
-
-    Devuelve (centros_detectados, centros_esperados) en el orden
-    superior-izquierda, superior-derecha, inferior-izquierda,
-    inferior-derecha (en coordenadas de imagen, y crece hacia abajo),
-    o None si no se encuentran las 4.
+    Devuelve (detectados, esperados): diccionarios por esquina
+    ("sup-izq", "sup-der", "inf-izq", "inf-der") con sus centros en px.
+    Una esquina puede faltar (marca tapada o dañada); el llamador decide
+    si alinea con 4 marcas (perspectiva), con 3 (afín) o sin alinear.
     """
     _, binaria = cv2.threshold(img_gris, UMBRAL_TINTA, 255, cv2.THRESH_BINARY_INV)
     contornos, _ = cv2.findContours(binaria, cv2.RETR_EXTERNAL,
@@ -73,24 +72,22 @@ def _centros_marcas(img_gris, dpi, marcas_pt, ancho_pag_pt, alto_pag_pt):
         x, y, w, h = cv2.boundingRect(cnt)
         if abs(w - lado_px) < lado_px * 0.5 and abs(h - lado_px) < lado_px * 0.5:
             candidatos.append((x + w / 2.0, y + h / 2.0))
-    if len(candidatos) < 4:
-        return None
     # Centros esperados en px de imagen (origen arriba-izquierda).
     # marcas_pt viene en puntos PDF (origen abajo-izquierda); el centro
     # de cada cuadrado está a +6 pt de su esquina inferior-izquierda.
     alto_px = alto_pag_pt * escala
-    esquinas = []  # (nombre, centro_esperado)
+    ancho_px = ancho_pag_pt * escala
+    esperados = {}
     for (mx, my) in marcas_pt:
         cx, cy = (mx + 6.0) * escala, alto_px - (my + 6.0) * escala
         if cy < alto_px / 2:
-            nombre = "sup-izq" if cx < ancho_pag_pt * escala / 2 else "sup-der"
+            nombre = "sup-izq" if cx < ancho_px / 2 else "sup-der"
         else:
-            nombre = "inf-izq" if cx < ancho_pag_pt * escala / 2 else "inf-der"
-        esquinas.append((nombre, (cx, cy)))
-    orden = ["sup-izq", "sup-der", "inf-izq", "inf-der"]
+            nombre = "inf-izq" if cx < ancho_px / 2 else "inf-der"
+        esperados[nombre] = (cx, cy)
     detectados = {}
     usados = set()
-    for nombre, (ex, ey) in esquinas:
+    for nombre, (ex, ey) in esperados.items():
         mejor, mejor_d = None, None
         for i, (cx, cy) in enumerate(candidatos):
             if i in usados:
@@ -98,37 +95,43 @@ def _centros_marcas(img_gris, dpi, marcas_pt, ancho_pag_pt, alto_pag_pt):
             d = ((cx - ex) ** 2 + (cy - ey) ** 2) ** 0.5
             if mejor_d is None or d < mejor_d:
                 mejor, mejor_d = i, d
-        if mejor is None or mejor_d > max(80.0, lado_px * 1.5):
-            return None
-        usados.add(mejor)
-        detectados[nombre] = candidatos[mejor]
-    esperados = dict(esquinas)
-    return (np.float32([detectados[n] for n in orden]),
-            np.float32([esperados[n] for n in orden]))
+        if mejor is not None and mejor_d <= max(80.0, lado_px * 1.5):
+            usados.add(mejor)
+            detectados[nombre] = candidatos[mejor]
+    return detectados, esperados
 
 
 def alinear_pagina(img_gris, plantilla, dpi):
     """Alinea el escaneo a la geometría de la plantilla.
 
-    Devuelve (imagen_alineada, escala_px_por_pt). Si no se encuentran las
-    marcas, devuelve la imagen tal cual (se asume escaneo ya alineado).
+    Devuelve (imagen_alineada, escala_px_por_pt). Con las 4 marcas usa una
+    transformación de perspectiva; con 3, una afín; con menos, usa el
+    escaneo tal cual (se asume que está derecho y al DPI indicado).
     """
     escala = dpi / 72.0
     ancho_px = int(round(plantilla["pagina"]["ancho_pt"] * escala))
     alto_px = int(round(plantilla["pagina"]["alto_pt"] * escala))
-    res = _centros_marcas(img_gris, dpi,
-                          plantilla["marcas_registro_pt"],
-                          plantilla["pagina"]["ancho_pt"],
-                          plantilla["pagina"]["alto_pt"])
-    if res is None:
-        print("AVISO: no se encontraron las 4 marcas de registro; "
-              "se usa el escaneo tal cual (revisa que esté derecho y a %d DPI)."
-              % dpi)
-        return img_gris, escala
-    centros_img, esperados = res
-    m = cv2.getPerspectiveTransform(centros_img, esperados)
-    alineada = cv2.warpPerspective(img_gris, m, (ancho_px, alto_px))
-    return alineada, escala
+    detectados, esperados = _centros_marcas(
+        img_gris, dpi, plantilla["marcas_registro_pt"],
+        plantilla["pagina"]["ancho_pt"], plantilla["pagina"]["alto_pt"])
+    orden = ["sup-izq", "sup-der", "inf-izq", "inf-der"]
+    comunes = [n for n in orden if n in detectados]
+    if len(comunes) == 4:
+        src = np.float32([detectados[n] for n in orden])
+        dst = np.float32([esperados[n] for n in orden])
+        m = cv2.getPerspectiveTransform(src, dst)
+        return cv2.warpPerspective(img_gris, m, (ancho_px, alto_px)), escala
+    if len(comunes) == 3:
+        print("AVISO: solo se encontraron 3 marcas de registro; "
+              "se alineó con esas 3.")
+        src = np.float32([detectados[n] for n in comunes])
+        dst = np.float32([esperados[n] for n in comunes])
+        m = cv2.getAffineTransform(src, dst)
+        return cv2.warpAffine(img_gris, m, (ancho_px, alto_px)), escala
+    print("AVISO: no se encontraron suficientes marcas de registro; "
+          "se usa el escaneo tal cual (revisa que esté derecho y a %d DPI)."
+          % dpi)
+    return img_gris, escala
 
 
 # --------------------------------------------------------------------------
@@ -249,6 +252,13 @@ def vectorizar_celda(celda_img):
     return [simplificar(t) for t in trazos_px if len(t) >= 2]
 
 
+def _tamano_max(trazo):
+    """Dimensión mayor del cuadro que encierra el trazo, en EM."""
+    xs = [p[0] for p in trazo]
+    ys = [p[1] for p in trazo]
+    return max(max(xs) - min(xs), max(ys) - min(ys))
+
+
 def a_em(trazos_px, x0_px, base_y_px, escala_em_por_px):
     """Convierte trazos en px a unidades EM (Y hacia arriba, base 250)."""
     trazos_em = []
@@ -325,15 +335,29 @@ def main(argv=None):
         escala_em = 500.0 / max(1.0, (base_en_recorte - cap_en_recorte))
         x0_px = 0.0  # borde izquierdo de la celda = x 0
         trazos_em = a_em(trazos_px, x0_px, base_en_recorte, escala_em)
+        # Quitar motitas: trazos diminutos (polvo o salpicaduras del
+        # escaneo) cuando la variante tiene otros trazos. Un punto real
+        # (".", el punto de la "i") mide más de 25 unidades EM, así que
+        # no se borra; si todos los trazos son diminutos, se conservan.
+        if len(trazos_em) > 1:
+            grandes = [t for t in trazos_em if _tamano_max(t) >= 25.0]
+            if grandes:
+                trazos_em = grandes
         if not trazos_em:
             print("AVISO: celda vacía (sin tinta): %s variante %d — se omite" %
                   (simbolo, celda["variante"]))
             continue
         glifos[simbolo]["variants"].append(trazos_em)
-        # Dibuja la polilínea en la vista previa (rojo).
-        for trazo in trazos_px:
-            pts = np.array([(x_px + x, y_sup_px + y) for (x, y) in trazo],
-                           dtype=np.int32).reshape(-1, 1, 2)
+        # Dibuja la polilínea en la vista previa (rojo). Se dibuja desde
+        # trazos_em (ya sin motitas y normalizado) para que la vista previa
+        # muestre exactamente lo que queda en glifos_nuevos.json.
+        for trazo in trazos_em:
+            pts = []
+            for (x_em, y_em) in trazo:
+                px = x_px + x_em / escala_em
+                py = y_sup_px + base_en_recorte - (y_em - 250.0) / escala_em
+                pts.append((px, py))
+            pts = np.array(pts, dtype=np.int32).reshape(-1, 1, 2)
             cv2.polylines(vista, [pts], isClosed=False, color=(0, 0, 255),
                           thickness=2)
 
@@ -342,6 +366,18 @@ def main(argv=None):
         if not glifos[simbolo]["variants"]:
             print("AVISO: símbolo sin variantes con tinta, se omite: %s" % simbolo)
             del glifos[simbolo]
+
+    # Normalizar x por glifo: la tinta empieza en x=0, como en la letra
+    # original. Al escribir en el centro de la celda queda un hueco grande
+    # a la izquierda; sin esto, cada letra ocuparía la mitad derecha de su
+    # avance y el texto quedaría con huecos enormes entre letras.
+    for simbolo, g in glifos.items():
+        min_x = min(p[0] for v in g["variants"] for t in v for p in t)
+        if min_x != 0.0:
+            for v in g["variants"]:
+                for t in v:
+                    for p in t:
+                        p[0] = round(p[0] - min_x, 1)
 
     # Ancho por símbolo: x máximo de la tinta + margen (o el fijo, si lo hay).
     for simbolo, g in glifos.items():
