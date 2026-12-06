@@ -48,6 +48,7 @@ UMBRAL_TINTA = 160      # < 160 es tinta; las guías (gris ~204) quedan fuera
 AREA_MIN_RUIDO = 10     # componentes menores se consideran ruido (px)
 EPSILON_SIMPLIFICAR = 1.5  # px, Douglas-Peucker al simplificar trazos
 MARGEN_ANCHO = 60.0     # unidades EM que se suman al x máximo para el width
+MARCA_LADO_PT = 12.0    # marcas de registro: cuadrados de 12x12 pt
 
 
 # --------------------------------------------------------------------------
@@ -66,7 +67,7 @@ def _centros_marcas(img_gris, dpi, marcas_pt, ancho_pag_pt, alto_pag_pt):
     contornos, _ = cv2.findContours(binaria, cv2.RETR_EXTERNAL,
                                     cv2.CHAIN_APPROX_SIMPLE)
     escala = dpi / 72.0
-    lado_px = 12.0 * escala  # la marca mide 12 pt de lado
+    lado_px = MARCA_LADO_PT * escala  # la marca mide 12 pt de lado
     candidatos = []
     for cnt in contornos:
         x, y, w, h = cv2.boundingRect(cnt)
@@ -349,8 +350,12 @@ def main(argv=None):
             continue
         glifos[simbolo]["variants"].append(trazos_em)
         # Dibuja la polilínea en la vista previa (rojo). Se dibuja desde
-        # trazos_em (ya sin motitas y normalizado) para que la vista previa
-        # muestre exactamente lo que queda en glifos_nuevos.json.
+        # trazos_em (ya sin motitas) en coordenadas del escaneo, ANTES de
+        # la normalización de x que viene después: así el trazo rojo cae
+        # exactamente sobre la tinta negra. En glifos_nuevos.json la x
+        # está normalizada (la tinta empieza en x=0), así que las
+        # coordenadas del JSON y las de la vista previa difieren en ese
+        # desplazamiento; la forma es la misma.
         for trazo in trazos_em:
             pts = []
             for (x_em, y_em) in trazo:

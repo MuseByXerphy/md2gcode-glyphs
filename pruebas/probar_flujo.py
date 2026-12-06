@@ -5,13 +5,15 @@
 2. Dibuja trazos sintéticos en las celdas, como si fuera un escaneo a 300 DPI
    (con las 4 marcas de registro y las guías en gris claro).
 3. Corre el vectorizador y comprueba la estructura de glifos_nuevos.json.
-4. Corre el fusionador sobre una copia del mi_letra.json real y comprueba
-   que la cabecera y los 87 glifos originales quedan intactos (87 + 3).
+4. Corre el fusionador sobre una copia de la fuente de ejemplo y comprueba
+   que la cabecera y los glifos originales quedan intactos. Con --fuente
+   ruta/a/mi_letra.json se prueba contra otra fuente (p. ej. la real).
 5. Comprueba que la validación rechaza glifos malos sin tocar el archivo.
 
-Uso: .venv/bin/python pruebas/probar_flujo.py
+Uso: .venv/bin/python pruebas/probar_flujo.py [--fuente ruta/a/mi_letra.json]
 """
 
+import argparse
 import json
 import math
 import os
@@ -100,7 +102,19 @@ def dibujar_escaneo(plantilla):
     return ruta
 
 
-def main():
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Prueba del flujo completo con datos sintéticos.")
+    ap.add_argument("--fuente",
+                    default=os.path.join(RAIZ, "ejemplo",
+                                         "mi_letra_ejemplo.json"),
+                    help="Fuente contra la que se prueba la fusión "
+                         "(por defecto, la de ejemplo)")
+    args = ap.parse_args(argv)
+    ruta_real = args.fuente
+    if not os.path.exists(ruta_real):
+        print("ERROR: no existe la fuente: %s" % ruta_real)
+        return 1
     os.makedirs(SALIDA, exist_ok=True)
     print("1. Generar plantilla de prueba")
     ruta_pdf = os.path.join(SALIDA, "plantilla.pdf")
@@ -143,12 +157,7 @@ def main():
                               % (simbolo, x, y))
     comprobar(os.path.exists(ruta_previa), "vista previa generada")
 
-    print("4. Fusionar sobre una copia de la fuente real (o la de ejemplo)")
-    ruta_real = os.path.join(os.path.expanduser("~"), "workspace", "md2gcode",
-                            "mi_letra.json")
-    if not os.path.exists(ruta_real):
-        # Sin la letra real a mano (otro desarrollador), usa la de ejemplo.
-        ruta_real = os.path.join(RAIZ, "ejemplo", "mi_letra_ejemplo.json")
+    print("4. Fusionar sobre una copia de la fuente (%s)" % ruta_real)
     ruta_copia = os.path.join(SALIDA, "mi_letra_copia.json")
     shutil.copy2(ruta_real, ruta_copia)
     with open(ruta_real, encoding="utf-8") as f:

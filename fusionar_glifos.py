@@ -31,6 +31,7 @@ import math
 import os
 import shutil
 import sys
+import tempfile
 
 CABECERA = ("units_per_em", "baseline", "cap_height", "tracking", "space_w")
 
@@ -95,8 +96,9 @@ def fusionar(ruta_nuevos, ruta_fuente, sobrescribir=False, respaldo=True):
                          "{simbolo: glifo} o {\"glyphs\": {...}}")
     with open(ruta_fuente, encoding="utf-8") as f:
         fuente = json.load(f)
-    if "glyphs" not in fuente:
-        raise ValueError("%s no tiene la clave 'glyphs'" % ruta_fuente)
+    if not isinstance(fuente, dict) or "glyphs" not in fuente:
+        raise ValueError("%s no es un objeto JSON con la clave 'glyphs'"
+                         % ruta_fuente)
     cabecera_antes = {k: fuente.get(k) for k in CABECERA}
     existentes = set(fuente["glyphs"])
     n_antes = len(existentes)
@@ -123,8 +125,21 @@ def fusionar(ruta_nuevos, ruta_fuente, sobrescribir=False, respaldo=True):
     for k, v in cabecera_antes.items():
         fuente[k] = v
 
-    with open(ruta_fuente, "w", encoding="utf-8") as f:
-        json.dump(fuente, f, ensure_ascii=False, separators=(",", ":"))
+    # Escritura atómica: se escribe a un temporal en la misma carpeta y
+    # luego se reemplaza, para no dejar el archivo a medias si algo falla.
+    carpeta = os.path.dirname(os.path.abspath(ruta_fuente))
+    fd, ruta_tmp = tempfile.mkstemp(dir=carpeta, prefix=".mi_letra-",
+                                    suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(fuente, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(ruta_tmp, ruta_fuente)
+    except BaseException:
+        try:
+            os.unlink(ruta_tmp)
+        except OSError:
+            pass
+        raise
     return n_antes, len(validos), len(fuente["glyphs"]), ruta_bak
 
 
