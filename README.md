@@ -272,6 +272,15 @@ LICENSE                         MIT
 .gitignore                      excluye letra real, escaneos y salidas
 ```
 
+## Dudas o errores
+
+Si tienes una duda, si algo no te funciona o si encuentras un error en el
+programa, abre un aviso (issue) en este repositorio:
+https://github.com/MuseByXerphy/md2gcode-glyphs/issues
+
+Describe qué hiciste, qué esperabas y qué pasó. Así queda registrado y se
+puede corregir.
+
 ## Licencia
 
 MIT. Ver LICENSE.
