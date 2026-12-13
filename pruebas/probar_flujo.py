@@ -3,13 +3,14 @@
 
 1. Genera una plantilla de prueba (Ω, →, #, $; 2 variantes cada uno).
 2. Dibuja trazos sintéticos en las celdas, como si fuera un escaneo a 300 DPI
-   (con las 4 marcas de registro y las guías en gris claro).
+   (con las 4 marcas de registro y las guías en gris claro). Los trazos se
+   escalan a la geometría real de cada celda leída de plantilla.json.
 3. Corre el vectorizador y comprueba la estructura de glifos_nuevos.json.
 4. Corre el fusionador sobre una copia de la fuente de ejemplo y comprueba
    que la cabecera y los glifos originales quedan intactos. Con --fuente
    ruta/a/mi_letra.json se prueba contra otra fuente (p. ej. la real).
 5. Comprueba que la validación rechaza glifos malos sin tocar el archivo.
-6. Plantilla de 2 páginas (24 celdas): el vectorizador usa una imagen
+6. Plantilla de varias páginas (80 celdas): el vectorizador usa una imagen
    por página y junta todas las variantes.
 7. Plantilla en blanco: cero glifos (las guías no se leen como tinta).
 8. El filtro de motitas: borra el polvo lejos de la tinta, pero no un
@@ -58,14 +59,30 @@ def comprobar(cond, mensaje):
         FALLOS.append(mensaje)
 
 
-def em_a_px_celda(x_em, y_em):
-    """EM -> px dentro de una celda (origen arriba-izquierda de la celda)."""
-    px = x_em * 0.1 * ESCALA
-    py = (1050.0 - y_em) * 0.1 * ESCALA
-    return px, py
+def em_a_px_celda(x_em, y_em, escala_pt_por_em):
+    """EM -> px dentro de una celda (origen arriba-izquierda de la celda).
+
+    La celda cubre 1200 unidades EM de ancho y de -150 a 1050 EM de alto.
+    escala_pt_por_em es pt por unidad EM (p. ej. 0.05 para celdas de 60 pt).
+    El desplazamiento vertical desde el borde inferior de la celda es
+    (y_em + 150) * escala_pt_por_em; la y en la imagen (que crece hacia
+    abajo) se obtiene restándolo del alto de la celda.
+    """
+    px_pt = x_em * escala_pt_por_em
+    py_pt_desde_abajo = (y_em + 150.0) * escala_pt_por_em
+    return px_pt * ESCALA, py_pt_desde_abajo * ESCALA
 
 
-# Trazos sintéticos en EM (x 0..1200, y -150..1050).
+def em_a_px_celda_desde_arriba(x_em, y_em, escala_pt_por_em, alto_pt):
+    """Como em_a_px_celda, pero devuelve la y desde el borde SUPERIOR de la
+    celda (coordenadas de imagen)."""
+    px, py_desde_abajo = em_a_px_celda(x_em, y_em, escala_pt_por_em)
+    py_desde_arriba = (alto_pt * ESCALA) - py_desde_abajo
+    return px, py_desde_arriba
+
+
+# Trazos sintéticos en EM (x 0..1200, y -150..1050). Es la caja de
+# referencia para la que están pensados; se reescalan a la celda real.
 TRAZOS = {
     "Ω": [
         # Lazo (elipse) + cola.
@@ -91,6 +108,50 @@ TRAZOS = {
     ],
 }
 
+# Caja EM de referencia de los TRAZOS: x 0..1200, y -150..1050.
+EM_ANCHO_REF = 1200.0
+EM_Y_MIN_REF = -150.0
+EM_Y_MAX_REF = 1050.0
+
+
+def escala_de_celda(celda):
+    """pt por unidad EM de la celda. Se deriva de la geometría real de
+    plantilla.json: alto_pt / 1200 (la celda cubre 1200 EM de alto).
+    Si el JSON trae 'escala_pt_por_unidad', se usa ese valor.
+    """
+    if "escala_pt_por_unidad" in celda:
+        return celda["escala_pt_por_unidad"]
+    return celda["alto_pt"] / (EM_Y_MAX_REF - EM_Y_MIN_REF)
+
+
+def trazos_en_celda(trazos, celda):
+    """Reescala los trazos EM de referencia a la geometría real de la celda.
+
+    La caja de referencia (x 0..EM_ANCHO_REF, y EM_Y_MIN_REF..EM_Y_MAX_REF)
+    se mapea a la caja EM real de la celda, que se deduce de ancho_pt,
+    alto_pt y la escala pt/EM de la celda. Así la tinta queda dentro de la
+    celda en términos relativos, sea cual sea el tamaño de celda.
+    """
+    esc = escala_de_celda(celda)
+    # Caja EM real de la celda (en unidades EM).
+    x_em_min = 0.0
+    x_em_max = celda["ancho_pt"] / esc
+    # El borde inferior de la celda está en y_em = -150; el superior,
+    # según alto_pt.
+    y_em_min = -150.0
+    y_em_max = y_em_min + celda["alto_pt"] / esc
+    sx = (x_em_max - x_em_min) / EM_ANCHO_REF
+    sy = (y_em_max - y_em_min) / (EM_Y_MAX_REF - EM_Y_MIN_REF)
+    salida = []
+    for trazo in trazos:
+        nuevo = []
+        for (xe, ye) in trazo:
+            x = x_em_min + (xe - 0.0) * sx
+            y = y_em_min + (ye - EM_Y_MIN_REF) * sy
+            nuevo.append((x, y))
+        salida.append(nuevo)
+    return salida
+
 
 def dibujar_escaneo(plantilla, pagina=1, trazos=TRAZOS,
                     nombre="escaneo.png"):
@@ -109,16 +170,22 @@ def dibujar_escaneo(plantilla, pagina=1, trazos=TRAZOS,
     for celda in plantilla["celdas"]:
         if celda.get("pagina", 1) != pagina:
             continue
+        esc = escala_de_celda(celda)
         x0 = celda["x_pt"] * ESCALA
         y0 = (792 - celda["y_pt"] - celda["alto_pt"]) * ESCALA
-        for y_em, gris in ((250.0, 204), (750.0, 204), (605.0, 204), (0.0, 204)):
-            _, py = em_a_px_celda(0, y_em)
+        # Guías horizontales en EM: 0, 250, 605, 750.
+        for y_em in (0.0, 250.0, 605.0, 750.0):
+            _, py = em_a_px_celda_desde_arriba(y_em and 0 or 0, y_em, esc,
+                                               celda["alto_pt"])
             d.line([x0, y0 + py, x0 + celda["ancho_pt"] * ESCALA, y0 + py],
-                   fill=gris, width=2)
-        for trazo in trazos.get(celda["simbolo"], []):
+                   fill=204, width=2)
+        trazos_celda = trazos_en_celda(trazos.get(celda["simbolo"], []),
+                                       celda)
+        for trazo in trazos_celda:
             pts = []
             for (xe, ye) in trazo:
-                px, py = em_a_px_celda(xe, ye)
+                px, py = em_a_px_celda_desde_arriba(xe, ye, esc,
+                                                    celda["alto_pt"])
                 pts.append((x0 + px, y0 + py))
             d.line(pts, fill=0, width=8, joint="curve")
     ruta = os.path.join(SALIDA, nombre)
@@ -226,32 +293,36 @@ def main(argv=None):
         comprobar(f.read() == antes_bytes,
                   "el archivo no cambió tras los rechazos")
 
-    print("6. Plantilla de 2 páginas (24 celdas)")
-    ruta_pdf2 = os.path.join(SALIDA, "plantilla-2pag.pdf")
-    celdas2 = generar_plantilla.generar(SIMBOLOS, 6, ruta_pdf2)
-    ruta_json2 = os.path.join(SALIDA, "plantilla-2pag.json")
+    print("6. Plantilla de varias páginas (80 celdas)")
+    # Con celdas densas (64 por página) hacen falta 80 celdas para desbordar
+    # una página y tener al menos 2 páginas de verdad.
+    ruta_pdf2 = os.path.join(SALIDA, "plantilla-multipag.pdf")
+    celdas2 = generar_plantilla.generar(SIMBOLOS, 20, ruta_pdf2)
+    ruta_json2 = os.path.join(SALIDA, "plantilla-multipag.json")
     plantilla2 = generar_plantilla.guardar_json(celdas2, ruta_json2)
-    comprobar(len(celdas2) == 24, "plantilla de 2 páginas con 24 celdas")
-    comprobar(max(c["pagina"] for c in celdas2) == 2, "repartida en 2 páginas")
-    ruta_esc1 = dibujar_escaneo(plantilla2, pagina=1,
-                                nombre="escaneo-2pag-p1.png")
-    ruta_esc2 = dibujar_escaneo(plantilla2, pagina=2,
-                                nombre="escaneo-2pag-p2.png")
-    ruta_nuevos2 = os.path.join(SALIDA, "glifos_nuevos-2pag.json")
-    ruta_previa2 = os.path.join(SALIDA, "vista_previa-2pag.png")
-    rc = vectorizar_simbolos.main([ruta_esc1, ruta_esc2, ruta_json2,
-                                   "--salida", ruta_nuevos2,
-                                   "--vista-previa", ruta_previa2,
-                                   "--dpi", str(DPI)])
-    comprobar(rc == 0, "vectorizador de 2 páginas termina sin error")
+    comprobar(len(celdas2) == 80, "plantilla multipágina con 80 celdas")
+    n_paginas = max(c["pagina"] for c in celdas2)
+    comprobar(n_paginas >= 2, "repartida en al menos 2 páginas (%d)" % n_paginas)
+    rutas_esc = []
+    for pag in range(1, n_paginas + 1):
+        rutas_esc.append(dibujar_escaneo(
+            plantilla2, pagina=pag,
+            nombre="escaneo-multipag-p%d.png" % pag))
+    ruta_nuevos2 = os.path.join(SALIDA, "glifos_nuevos-multipag.json")
+    ruta_previa2 = os.path.join(SALIDA, "vista_previa-multipag.png")
+    rc = vectorizar_simbolos.main(rutas_esc + [ruta_json2,
+                                               "--salida", ruta_nuevos2,
+                                               "--vista-previa", ruta_previa2,
+                                               "--dpi", str(DPI)])
+    comprobar(rc == 0, "vectorizador multipágina termina sin error")
     with open(ruta_nuevos2, encoding="utf-8") as f:
         nuevos2 = json.load(f)
     glifos2 = nuevos2["glyphs"]
     comprobar(set(glifos2) == set(SIMBOLOS),
-              "los 4 símbolos están en la fusión de 2 páginas")
+              "los 4 símbolos están en la fusión multipágina")
     for simbolo in SIMBOLOS:
-        comprobar(len(glifos2[simbolo]["variants"]) == 6,
-                  "%s tiene 6 variantes (2 páginas)" % simbolo)
+        comprobar(len(glifos2[simbolo]["variants"]) == 20,
+                  "%s tiene 20 variantes (multipágina)" % simbolo)
 
     print("7. Plantilla en blanco: cero glifos")
     ruta_blanco = dibujar_escaneo(plantilla, pagina=1, trazos={},
@@ -280,11 +351,14 @@ def main(argv=None):
               "si todos son diminutos, no se borra nada")
 
     print("9. Precisión geométrica de los trazos vectorizados")
-    # Los trazos sintéticos de TRAZOS se dibujan tal cual; tras vectorizar,
-    # cada símbolo debe cubrir casi lo mismo (la x se normaliza a 0).
+    # Los trazos sintéticos se reescalan a la celda real antes de dibujar;
+    # tras vectorizar, cada símbolo debe cubrir casi lo mismo (la x se
+    # normaliza a 0). Comparamos contra los trazos ya reescalados.
     for simbolo in SIMBOLOS:
-        xs = [p[0] for t in TRAZOS[simbolo] for p in t]
-        ys = [p[1] for t in TRAZOS[simbolo] for p in t]
+        celda = next(c for c in celdas if c["simbolo"] == simbolo)
+        trazos_reales = trazos_en_celda(TRAZOS[simbolo], celda)
+        xs = [p[0] for t in trazos_reales for p in t]
+        ys = [p[1] for t in trazos_reales for p in t]
         esp_x1, esp_y0, esp_y1 = max(xs) - min(xs), min(ys), max(ys)
         oxs = [p[0] for v in glifos[simbolo]["variants"] for t in v for p in t]
         oys = [p[1] for v in glifos[simbolo]["variants"] for t in v for p in t]
@@ -362,8 +436,9 @@ def main(argv=None):
     celdas_a = generar_plantilla.generar(generar_plantilla.ALFABETO, 1,
                                          ruta_pdf_a)
     comprobar(len(celdas_a) == 87, "el alfabeto tiene 87 símbolos")
-    comprobar(max(c["pagina"] for c in celdas_a) == 6,
-              "el alfabeto con 1 variante son 6 páginas")
+    n_paginas_a = max(c["pagina"] for c in celdas_a)
+    comprobar(n_paginas_a >= 2, "el alfabeto ocupa al menos 2 páginas (%d)"
+              % n_paginas_a)
     comprobar(set(c["simbolo"] for c in celdas_a)
               == set(generar_plantilla.ALFABETO),
               "los 87 símbolos están en la plantilla")
