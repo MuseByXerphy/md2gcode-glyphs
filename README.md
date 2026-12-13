@@ -43,10 +43,13 @@ Para las pruebas, además:
 Pregunta los símbolos y cuántas variantes por símbolo. Genera un PDF
 Carta con una celda por variante, rotulada con el símbolo y la variante.
 Cada celda trae guías (base, altura x, mayúsculas, descendente) y 4
-marcas de registro en las esquinas. 16 celdas por página; si son más,
-salta de página. También genera `plantilla.json` con la geometría de
-cada celda (posición en puntos, base, cap, página), que usa el
-vectorizador.
+marcas de registro en las esquinas. 64 celdas por página (celdas de
+60x60 pt, unos 21x21 mm: la mayúscula queda de unos 9 mm, como escribir
+en libreta); si son más, salta de página. El alfabeto completo
+(`--alfabeto`, 87 símbolos) cabe en 2 páginas con 1 variante por símbolo
+y en 3 páginas con 2 variantes. También genera `plantilla.json` con la
+geometría de cada celda (posición en puntos, base, cap, página), que usa
+el vectorizador.
 
 ```
 python3 generar_plantilla.py
