@@ -352,11 +352,22 @@ def main(argv=None):
                          "denso ≈21.2 mm)" % CELDA_LADO_PT)
     ap.add_argument("--columnas", type=int, default=COLUMNAS,
                     help="Columnas por página (por defecto %d, denso)" % COLUMNAS)
+    ap.add_argument("--forzar", action="store_true",
+                    help="Permite sobrescribir el PDF y el JSON de salida si ya existen")
     args = ap.parse_args(argv)
 
     # Geometría efectiva (sin tocar globales): por defecto la densa.
-    celda_lado_pt = args.celda_pt if args.celda_pt and args.celda_pt > 0 else CELDA_LADO_PT
-    columnas = args.columnas if args.columnas and args.columnas > 0 else COLUMNAS
+    celda_lado_pt = args.celda_pt
+    columnas = args.columnas
+    if celda_lado_pt <= 0:
+        ap.error("--celda-pt debe ser positivo.")
+    if columnas <= 0:
+        ap.error("--columnas debe ser positivo.")
+    ancho_util_pt = ANCHO_PAG - 2 * MARGEN
+    if columnas * celda_lado_pt > ancho_util_pt:
+        ap.error("La plantilla no cabe en el ancho útil de la hoja Carta: "
+                 "%d columnas x %g pt = %g pt; máximo disponible: %g pt."
+                 % (columnas, celda_lado_pt, columnas * celda_lado_pt, ancho_util_pt))
 
     if args.alfabeto:
         simbolos = list(ALFABETO)
@@ -398,10 +409,15 @@ def main(argv=None):
               "expresiones LaTeX. El glifo se puede crear igual, pero un $ "
               "literal en el texto se interpretará como LaTeX; revisa el "
               "README, sección 'El caso especial del $'.")
+    ruta_json = os.path.splitext(salida)[0] + ".json"
+    existentes = [r for r in (salida, ruta_json) if os.path.exists(r)]
+    if existentes and not args.forzar:
+        print("ERROR: no se sobrescriben archivos existentes sin --forzar: %s"
+              % ", ".join(existentes))
+        return 1
     celdas = generar(simbolos, variantes, salida, ruta_fuente=args.fuente,
                      aviso_grande=simbolos != list(ALFABETO),
                      columnas=columnas, celda_lado_pt=celda_lado_pt)
-    ruta_json = os.path.splitext(salida)[0] + ".json"
     guardar_json(celdas, ruta_json, columnas=columnas,
                  celda_lado_pt=celda_lado_pt)
     paginas = max(c["pagina"] for c in celdas)
