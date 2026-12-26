@@ -275,90 +275,56 @@ def trazar_esqueleto(esqueleto):
 def unir_en_cruces(trazos, radio=7.0, cola=12.0, giro_max=50.0):
     """Une los trazos que se cortan en un cruce y siguen en la misma dirección.
 
-    Empareja extremos cercanos (hueco <= radio) empezando por los que menos
-    giran (giro <= giro_max, dirección medida a `cola` px del extremo) y
-    repite el emparejamiento tras cada ronda de uniones, para que un brazo
-    ya unido pueda seguir uniéndose al otro lado del cruce. Los pedazos
-    diminutos que quedan dentro de un cruce se descartan; un trazo de un
-    solo punto (punto de la i, acento) se conserva.
+    Empareja extremos cercanos empezando por los que menos giran y fusiona
+    solo el mejor par por ronda. Los pedazos diminutos que quedan sobre la
+    tinta ya unida se descartan; un trazo de un solo punto (punto de la i,
+    acento) se conserva.
     """
-    trazos = [list(t) for t in trazos if t is not None and len(t) >= 1]
-    if not trazos:
-        return []
-
-    def direccion(trazo, desde_inicio):
-        pts = trazo if desde_inicio else list(reversed(trazo))
-        p0, p1, acc = pts[0], pts[-1], 0.0
-        for p in pts[1:]:
-            acc += math.hypot(p[0] - p0[0], p[1] - p0[1])
-            if acc >= cola:
-                p1 = p
-                break
-        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
-        norma = math.hypot(dx, dy)
-        return (0.0, 0.0) if norma < 1e-9 else (dx / norma, dy / norma)
-
-    def giro(u, v):
-        coseno = max(-1.0, min(1.0, u[0] * v[0] + u[1] * v[1]))
-        return math.degrees(math.acos(coseno))
-
     def largo(t):
-        return sum(math.hypot(b[0] - a[0], b[1] - a[1])
-                   for a, b in zip(t, t[1:]))
+        return float(np.sum(np.hypot(*np.diff(np.asarray(t, float), axis=0).T))) \
+            if len(t) > 1 else 0.0
 
-    def concatenar(a, b, une_inicio_a, une_inicio_b):
-        # Orienta a para que termine en el extremo que se une y b para que
-        # empiece en el suyo.
-        aa = list(a) if une_inicio_a else list(reversed(a))
-        bb = list(b) if une_inicio_b else list(reversed(b))
-        aa = list(reversed(aa))
-        salida = list(reversed(aa))
-        if bb and salida and bb[0] == salida[-1]:
-            bb = bb[1:]
-        return salida + bb
+    trazos = [list(t) for t in trazos if len(t) >= 1]
 
-    # Fusiona solo el mejor par por ronda y reempareja: un trazo nunca
-    # entra en dos pares a la vez, así no se duplica ni crece sin control.
-    for _ronda in range(4096):
-        extremos = []
-        for i, t in enumerate(trazos):
-            if len(t) >= 2:  # un punto no tiene dirección de salida
-                extremos.append((i, True, t[0]))
-                extremos.append((i, False, t[-1]))
+    def salida(t):
+        """Dirección con la que el trazo llega a su último punto."""
+        fin = np.array(t[-1], float)
+        d = np.array([1.0, 0.0])
+        for p in reversed(t[:-1]):
+            d = fin - p
+            if np.hypot(*d) >= cola:
+                break
+        return d / (np.hypot(*d) or 1.0)
+
+    while True:
         mejor = None
-        for a in range(len(extremos)):
-            ia, inia, pa = extremos[a]
-            for b in range(a + 1, len(extremos)):
-                ib, inib, pb = extremos[b]
-                if ia == ib:
-                    continue
-                hueco = math.hypot(pa[0] - pb[0], pa[1] - pb[1])
-                if hueco > radio:
-                    continue
-                da = direccion(trazos[ia], inia)
-                db = direccion(trazos[ib], inib)
-                angulo = giro(da, (-db[0], -db[1]))
-                if angulo > giro_max:
-                    continue
-                costo = angulo + hueco
-                if mejor is None or costo < mejor[0]:
-                    mejor = (costo, ia, inia, ib, inib)
+        largos = [t for t in trazos if largo(t) > radio]
+        for i, a in enumerate(largos):
+            for b in largos[i + 1:]:
+                for x in (a, a[::-1]):
+                    for y in (b, b[::-1]):
+                        hueco = np.hypot(x[-1][0] - y[-1][0],
+                                         x[-1][1] - y[-1][1])
+                        if hueco > radio:
+                            continue
+                        giro = np.degrees(np.arccos(np.clip(
+                            -np.dot(salida(x), salida(y)), -1.0, 1.0)))
+                        costo = giro + hueco
+                        if giro <= giro_max and \
+                                (mejor is None or costo < mejor[0]):
+                            mejor = (costo, a, b, x + y[::-1])
         if mejor is None:
             break
-        _costo, ia, inia, ib, inib = mejor
-        fusionado = concatenar(trazos[ia], trazos[ib], inia, inib)
-        trazos = [t for k, t in enumerate(trazos) if k not in (ia, ib)]
-        trazos.append(fusionado)
-        if len(trazos) == 1:
-            break
+        _, a, b, unido = mejor
+        trazos = [t for t in trazos if t is not a and t is not b] + [unido]
 
-    # Residuos de cruce: pedazos cortos pegados a un extremo de trazo largo.
-    extremos_largos = [p for t in trazos if largo(t) > radio
-                       for p in (t[0], t[-1])]
+    # Residuo de cruce: pedazo corto con todos sus puntos sobre un trazo
+    # largo ya unido. Un acento o punto no está encima de otro trazo.
+    puntos_largos = [p for t in trazos if largo(t) > radio for p in t]
     return [t for t in trazos
-            if len(t) < 2 or largo(t) > radio or not any(
-                math.hypot(t[0][0] - e[0], t[0][1] - e[1]) <= radio
-                for e in extremos_largos)]
+            if len(t) < 2 or largo(t) > radio or not all(
+                any(abs(p[0] - q[0]) <= 2 and abs(p[1] - q[1]) <= 2
+                    for q in puntos_largos) for p in t)]
 
 
 def simplificar(trazo):
