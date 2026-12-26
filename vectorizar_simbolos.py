@@ -263,13 +263,68 @@ def trazar_esqueleto(esqueleto):
             continue
         trazo = _caminar(esqueleto, visitado, int(y0), int(x0),
                          parar_en_cruce=False)
-        if len(trazo) >= 2:
+        if len(trazo) >= 1:
             # Lazo cerrado: si el final está junto al inicio, ciérralo.
             if abs(trazo[0][0] - trazo[-1][0]) <= 2 and \
                abs(trazo[0][1] - trazo[-1][1]) <= 2:
                 trazo.append(trazo[0])
             trazos.append(trazo)
     return trazos
+
+
+def unir_en_cruces(trazos, radio=7.0, cola=12.0, giro_max=50.0):
+    """Une los trazos que se cortan en un cruce y siguen en la misma dirección.
+
+    Empareja extremos cercanos empezando por los que menos giran y fusiona
+    solo el mejor par por ronda. Los pedazos diminutos que quedan sobre la
+    tinta ya unida se descartan; un trazo de un solo punto (punto de la i,
+    acento) se conserva.
+    """
+    def largo(t):
+        return float(np.sum(np.hypot(*np.diff(np.asarray(t, float), axis=0).T))) \
+            if len(t) > 1 else 0.0
+
+    trazos = [list(t) for t in trazos if len(t) >= 1]
+
+    def salida(t):
+        """Dirección con la que el trazo llega a su último punto."""
+        fin = np.array(t[-1], float)
+        d = np.array([1.0, 0.0])
+        for p in reversed(t[:-1]):
+            d = fin - p
+            if np.hypot(*d) >= cola:
+                break
+        return d / (np.hypot(*d) or 1.0)
+
+    while True:
+        mejor = None
+        largos = [t for t in trazos if largo(t) > radio]
+        for i, a in enumerate(largos):
+            for b in largos[i + 1:]:
+                for x in (a, a[::-1]):
+                    for y in (b, b[::-1]):
+                        hueco = np.hypot(x[-1][0] - y[-1][0],
+                                         x[-1][1] - y[-1][1])
+                        if hueco > radio:
+                            continue
+                        giro = np.degrees(np.arccos(np.clip(
+                            -np.dot(salida(x), salida(y)), -1.0, 1.0)))
+                        costo = giro + hueco
+                        if giro <= giro_max and \
+                                (mejor is None or costo < mejor[0]):
+                            mejor = (costo, a, b, x + y[::-1])
+        if mejor is None:
+            break
+        _, a, b, unido = mejor
+        trazos = [t for t in trazos if t is not a and t is not b] + [unido]
+
+    # Residuo de cruce: pedazo corto con todos sus puntos sobre un trazo
+    # largo ya unido. Un acento o punto no está encima de otro trazo.
+    puntos_largos = [p for t in trazos if largo(t) > radio for p in t]
+    return [t for t in trazos
+            if len(t) < 2 or largo(t) > radio or not all(
+                any(abs(p[0] - q[0]) <= 2 and abs(p[1] - q[1]) <= 2
+                    for q in puntos_largos) for p in t)]
 
 
 def simplificar(trazo):
@@ -302,8 +357,8 @@ def vectorizar_celda(celda_img):
     if not np.any(limpia):
         return []
     esqueleto = skeletonize(limpia > 0)
-    trazos_px = trazar_esqueleto(esqueleto)
-    return [simplificar(t) for t in trazos_px if len(t) >= 2]
+    trazos_px = unir_en_cruces(trazar_esqueleto(esqueleto))
+    return [simplificar(t) for t in trazos_px if len(t) >= 1]
 
 
 def _tamano_max(trazo):
